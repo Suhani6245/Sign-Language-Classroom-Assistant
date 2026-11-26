@@ -1,0 +1,56 @@
+export type UserRole = 'teacher' | 'student';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  roomId: string;
+  avatar?: string;
+  loggedInAt?: number;
+}
+
+export interface CaptionEntry {
+  id: string;
+  sender: string;
+  role: 'teacher' | 'student';
+  type: 'speech' | 'sign';
+  text: string;
+  timestamp: number;
+  confidence?: number;
+  isInterim?: boolean;
+}
+
+export interface ISLGesture {
+  id: string;
+  name: string;
+  englishMeaning: string;
+  hindiMeaning: string;
+  category: 'classroom' | 'finger_alphabet' | 'number';
+  description: string;
+  iconName?: string;
+  confidenceThreshold: number;
+}
+
+export interface RecognizedSignResult {
+  gesture: ISLGesture;
+  confidence: number;
+  timestamp: number;
+  handsDetected: number;
+}
+
+export interface LectureSummary {
+  topic: string;
+  summary: string[];
+  keyTerms: { term: string; definition: string }[];
+  quizQuestions: { question: string; answer: string }[];
+  generatedAt: number;
+}
+
+export interface ClassroomRoom {
+  roomId: string;
+  roomName: string;
+  activeTeacher: string | null;
+  studentCount: number;
+  isRecording: boolean;
+}

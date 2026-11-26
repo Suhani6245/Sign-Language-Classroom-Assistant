@@ -1,0 +1,21 @@
+/* Soundwave animation for speaking indicator */
+@keyframes soundwave {
+  0%, 100% {
+    height: 6px;
+  }
+  50% {
+    height: 24px;
+  }
+}
+
+.soundwave-bar {
+  width: 4px;
+  background: #38bdf8;
+  border-radius: 2px;
+  animation: soundwave 1.2s infinite ease-in-out;
+}
+.soundwave-bar:nth-child(2) { animation-delay: 0.2s; }
+.soundwave-bar:nth-child(3) { animation-delay: 0.4s; }
+.soundwave-bar:nth-child(4) { animation-delay: 0.1s; }
+.soundwave-bar:nth-child(5) { animation-delay: 0.3s; }
+
