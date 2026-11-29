@@ -1,0 +1,1204 @@
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { 
+  Video, 
+  VideoOff, 
+  Mic, 
+  MicOff, 
+  PhoneOff, 
+  Users, 
+  Copy, 
+  Check, 
+  MessageSquare, 
+  Sparkles, 
+  HandMetal, 
+  Send, 
+  Activity, 
+  Search, 
+  Volume2, 
+  VolumeX, 
+  Clock, 
+  Radio,
+  FileDown,
+  AlertCircle
+} from 'lucide-react';
+import type { CaptionEntry, User } from '../types';
+import { ClassroomSpeechService } from '../services/speechRecognition';
+import { 
+  ISLClassifier, 
+  ISL_CLASSROOM_DICTIONARY 
+} from '../services/islRecognition';
+import type { HandLandmarks, PoseLandmarks } from '../services/islRecognition';
+import { ttsService } from '../services/ttsService';
+import { socketClient } from '../services/socketClient';
+import type { SocketMessage } from '../services/socketClient';
+
+type WebRtcSignal = Extract<SocketMessage, { type: 'WEBRTC_SIGNAL' }>;
+
+interface MeetingRoomProps {
+  currentUser: User;
+  roomId: string;
+  speechService: ClassroomSpeechService;
+  captions: CaptionEntry[];
+  onNewCaption: (caption: CaptionEntry) => void;
+  onClearCaptions: () => void;
+  onOpenNotes: () => void;
+  onLeaveMeeting: () => void;
+  ttsEnabled: boolean;
+  setTtsEnabled: (enabled: boolean) => void;
+}
+
+export const MeetingRoom: React.FC<MeetingRoomProps> = ({
+  currentUser,
+  roomId,
+  speechService,
+  captions,
+  onNewCaption,
+  onOpenNotes,
+  onLeaveMeeting,
+  ttsEnabled,
+  setTtsEnabled,
+}) => {
+  // Meeting metadata
+  const [meetingSeconds, setMeetingSeconds] = useState(0);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [transcriptFilter, setTranscriptFilter] = useState<'all' | 'teacher' | 'student'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Media state
+  const [isMicOn, setIsMicOn] = useState(false);
+  const [isCamOn, setIsCamOn] = useState(false);
+  const [bodySkeletonOn, setBodySkeletonOn] = useState(true);
+  const [manualSignSelect, setManualSignSelect] = useState('');
+
+  // Live previews
+  const [interimSpeech, setInterimSpeech] = useState('');
+  const [latestRecognizedSign, setLatestRecognizedSign] = useState<string | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [remotePeerStatus, setRemotePeerStatus] = useState<{
+    name: string;
+    role: 'teacher' | 'student';
+    isMicOn: boolean;
+    isCamOn: boolean;
+    lastActive: number;
+  } | null>(null);
+
+  // Video / Canvas refs
+  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const localCanvasRef = useRef<HTMLCanvasElement>(null);
+  const localMediaStreamRef = useRef<MediaStream>(new MediaStream());
+  const peerConnectionsRef = useRef(new Map<string, RTCPeerConnection>());
+  const peerSignalHandlersRef = useRef(new Map<string, (message: WebRtcSignal) => Promise<void>>());
+  const classifierRef = useRef<ISLClassifier>(new ISLClassifier());
+
+  // MediaPipe AI refs
+  const handLandmarkerRef = useRef<any>(null);
+  const poseLandmarkerRef = useRef<any>(null);
+  const isInferringRef = useRef(false);
+  const lastInferenceTimeRef = useRef(0);
+  const animFrameId = useRef<number | null>(null);
+
+  // 1. Meeting Timer
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setMeetingSeconds((sec) => sec + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formatTimer = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const createPeerConnection = useCallback((participant: { id: string; name: string; role: 'teacher' | 'student' }) => {
+    const existing = peerConnectionsRef.current.get(participant.id);
+    if (existing) return existing;
+
+    const peer = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    });
+    peerConnectionsRef.current.set(participant.id, peer);
+
+    localMediaStreamRef.current.getTracks().forEach((track) => {
+      peer.addTrack(track, localMediaStreamRef.current);
+    });
+
+    let makingOffer = false;
+    let ignoreOffer = false;
+    let settingRemoteAnswer = false;
+    const polite = currentUser.id > participant.id;
+    const sendSignal = (payload: { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) => {
+      socketClient.send({
+        type: 'WEBRTC_SIGNAL',
+        senderId: currentUser.id,
+        targetId: participant.id,
+        ...payload,
+      });
+    };
+
+    peer.onicecandidate = (event) => {
+      if (event.candidate) sendSignal({ candidate: event.candidate.toJSON() });
+    };
+    peer.ontrack = (event) => {
+      const stream = event.streams[0] || new MediaStream([event.track]);
+      setRemoteStream(stream);
+      setRemotePeerStatus({
+        name: participant.name,
+        role: participant.role,
+        isMicOn: true,
+        isCamOn: stream.getVideoTracks().some((track) => track.enabled),
+        lastActive: Date.now(),
+      });
+    };
+    peer.onnegotiationneeded = async () => {
+      try {
+        makingOffer = true;
+        await peer.setLocalDescription();
+        if (peer.localDescription) {
+          sendSignal({ description: peer.localDescription.toJSON() });
+        }
+      } catch (error) {
+        setMediaError(error instanceof Error ? error.message : 'Could not negotiate meeting media.');
+      } finally {
+        makingOffer = false;
+      }
+    };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'failed') {
+        setMediaError('Could not connect to this participant. Check network access and try rejoining.');
+      }
+    };
+
+    const receiveSignal = async (message: WebRtcSignal) => {
+      try {
+        if (message.description) {
+          const readyForOffer = !makingOffer &&
+            (peer.signalingState === 'stable' || settingRemoteAnswer);
+          const offerCollision = message.description.type === 'offer' && !readyForOffer;
+          ignoreOffer = !polite && offerCollision;
+          if (ignoreOffer) return;
+
+          settingRemoteAnswer = message.description.type === 'answer';
+          await peer.setRemoteDescription(message.description);
+          settingRemoteAnswer = false;
+          if (message.description.type === 'offer') {
+            await peer.setLocalDescription();
+            if (peer.localDescription) {
+              sendSignal({ description: peer.localDescription.toJSON() });
+            }
+          }
+        } else if (message.candidate && !ignoreOffer) {
+          await peer.addIceCandidate(message.candidate);
+        }
+      } catch (error) {
+        setMediaError(error instanceof Error ? error.message : 'Could not establish meeting media.');
+      }
+    };
+
+    peerSignalHandlersRef.current.set(participant.id, receiveSignal);
+    return peer;
+  }, [currentUser.id]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = remoteStream;
+      if (remoteStream) {
+        void remoteVideoRef.current.play().catch(() => {
+          setMediaError('Your browser blocked remote audio/video playback. Interact with the meeting to enable playback.');
+        });
+      }
+    }
+  }, [remoteStream]);
+
+  // 2. Broadcast Room Meeting Presence and negotiate peer media.
+  useEffect(() => {
+    const peerConnections = peerConnectionsRef.current;
+    const peerSignalHandlers = peerSignalHandlersRef.current;
+    socketClient.send({
+      type: 'JOIN_MEETING',
+      participant: {
+        id: currentUser.id,
+        name: currentUser.name,
+        role: currentUser.role,
+        hasCamera: false,
+        hasMic: false,
+        joinedAt: Date.now(),
+      },
+    });
+
+    const unsubscribe = socketClient.onMessage((msg) => {
+      if (msg.type === 'MEETING_PARTICIPANTS') {
+        msg.participants
+          .filter((participant) => participant.id !== currentUser.id)
+          .forEach((participant) => createPeerConnection(participant));
+      } else if (msg.type === 'JOIN_MEETING' && msg.participant.id !== currentUser.id) {
+        createPeerConnection(msg.participant);
+      } else if (msg.type === 'LEAVE_MEETING') {
+        const peer = peerConnectionsRef.current.get(msg.participantId);
+        peer?.close();
+        peerConnectionsRef.current.delete(msg.participantId);
+        peerSignalHandlersRef.current.delete(msg.participantId);
+        setRemoteStream(null);
+        setRemotePeerStatus(null);
+      } else if (
+        msg.type === 'WEBRTC_SIGNAL' &&
+        msg.targetId === currentUser.id &&
+        msg.senderId !== currentUser.id
+      ) {
+        const participant = {
+          id: msg.senderId,
+          name: 'Classroom participant',
+          role: currentUser.role === 'teacher' ? 'student' as const : 'teacher' as const,
+        };
+        createPeerConnection(participant);
+        void peerSignalHandlersRef.current.get(msg.senderId)?.(msg);
+      } else if (msg.type === 'PARTICIPANT_UPDATE' && msg.role !== currentUser.role) {
+          setRemotePeerStatus({
+            name: msg.name,
+            role: msg.role,
+            isMicOn: msg.isMicOn,
+            isCamOn: msg.isCamOn,
+            lastActive: Date.now(),
+          });
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      socketClient.send({
+        type: 'LEAVE_MEETING',
+        participantId: currentUser.id,
+      });
+      peerConnections.forEach((peer) => peer.close());
+      peerConnections.clear();
+      peerSignalHandlers.clear();
+    };
+  }, [currentUser.id, currentUser.name, currentUser.role, createPeerConnection]);
+
+  useEffect(() => {
+    socketClient.send({
+      type: 'PARTICIPANT_UPDATE',
+      role: currentUser.role,
+      name: currentUser.name,
+      isMicOn,
+      isCamOn,
+    });
+  }, [currentUser.name, currentUser.role, isCamOn, isMicOn]);
+
+  // 3. Teacher Microphone Speech Recognition
+  useEffect(() => {
+    if (currentUser.role !== 'teacher') return;
+
+    speechService.onStateChange((active) => {
+      setIsMicOn(active);
+      socketClient.send({
+        type: 'PARTICIPANT_UPDATE',
+        role: 'teacher',
+        name: currentUser.name,
+        isMicOn: active,
+        isCamOn,
+      });
+    });
+
+    speechService.onTranscript((text, isFinal, confidence) => {
+      if (!isFinal) {
+        setInterimSpeech(text);
+      } else {
+        setInterimSpeech('');
+        const newEntry: CaptionEntry = {
+          id: `meet-speech-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+          sender: currentUser.name,
+          role: 'teacher',
+          type: 'speech',
+          text,
+          timestamp: Date.now(),
+          confidence,
+        };
+        onNewCaption(newEntry);
+      }
+    });
+  }, [currentUser, isCamOn, speechService, onNewCaption]);
+
+  // 4. Lazy-load MediaPipe Vision Models for Student ISL Recognition
+  const initLandmarker = async (): Promise<boolean> => {
+    if (handLandmarkerRef.current) return true;
+    try {
+      const { FilesetResolver, HandLandmarker, PoseLandmarker } = await import('@mediapipe/tasks-vision');
+      const vision = await FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
+      );
+
+      const handPromise = HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+          delegate: 'GPU',
+        },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.70,
+        minHandPresenceConfidence: 0.70,
+        minTrackingConfidence: 0.70,
+      });
+
+      const posePromise = PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+        },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.60,
+        minPosePresenceConfidence: 0.60,
+        minTrackingConfidence: 0.60,
+      }).catch(() => null);
+
+      const [handLandmarker, poseLandmarker] = await Promise.all([handPromise, posePromise]);
+      handLandmarkerRef.current = handLandmarker;
+      if (poseLandmarker) poseLandmarkerRef.current = poseLandmarker;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Draw skeleton landmarks on student camera
+  const drawSkeleton = useCallback((ctx: CanvasRenderingContext2D, hands: HandLandmarks[], pose: PoseLandmarks | null, width: number, height: number) => {
+    // Upper body pose
+    if (pose && bodySkeletonOn) {
+      const connections = [
+        [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+        [11, 23], [12, 24], [23, 24], [0, 11], [0, 12]
+      ];
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2.5;
+      connections.forEach(([p1, p2]) => {
+        const pt1 = pose[p1];
+        const pt2 = pose[p2];
+        if (pt1 && pt2 && (pt1.visibility === undefined || pt1.visibility > 0.35) && (pt2.visibility === undefined || pt2.visibility > 0.35)) {
+          ctx.beginPath();
+          ctx.moveTo(pt1.x * width, pt1.y * height);
+          ctx.lineTo(pt2.x * width, pt2.y * height);
+          ctx.stroke();
+        }
+      });
+      [0, 11, 12, 13, 14, 15, 16].forEach((idx) => {
+        const pt = pose[idx];
+        if (pt && (pt.visibility === undefined || pt.visibility > 0.35)) {
+          ctx.fillStyle = '#06b6d4';
+          ctx.beginPath();
+          ctx.arc(pt.x * width, pt.y * height, 4, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      });
+    }
+
+    // Hands
+    hands.forEach((hand, hIdx) => {
+      const color = hIdx === 0 ? '#38bdf8' : '#a855f7';
+      const conns = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [0, 9], [9, 10], [10, 11], [11, 12],
+        [0, 13], [13, 14], [14, 15], [15, 16],
+        [0, 17], [17, 18], [18, 19], [19, 20],
+        [5, 9], [9, 13], [13, 17],
+      ];
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      conns.forEach(([p1, p2]) => {
+        const pt1 = hand[p1];
+        const pt2 = hand[p2];
+        if (pt1 && pt2) {
+          ctx.beginPath();
+          ctx.moveTo(pt1.x * width, pt1.y * height);
+          ctx.lineTo(pt2.x * width, pt2.y * height);
+          ctx.stroke();
+        }
+      });
+      hand.forEach((pt, idx) => {
+        const isFingertip = [4, 8, 12, 16, 20].includes(idx);
+        ctx.fillStyle = isFingertip ? '#facc15' : color;
+        ctx.beginPath();
+        ctx.arc(pt.x * width, pt.y * height, isFingertip ? 4.5 : 3, 0, 2 * Math.PI);
+        ctx.fill();
+      });
+    });
+  }, [bodySkeletonOn]);
+
+  // Video loop for camera and sign recognition
+  const processFrame = useCallback(function runLoop() {
+    if (!localVideoRef.current || !localCanvasRef.current || localVideoRef.current.readyState < 2) {
+      animFrameId.current = requestAnimationFrame(runLoop);
+      return;
+    }
+
+    const now = performance.now();
+    if (now - lastInferenceTimeRef.current >= 45 && !isInferringRef.current) {
+      lastInferenceTimeRef.current = now;
+      isInferringRef.current = true;
+
+      const video = localVideoRef.current;
+      const canvas = localCanvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: false });
+
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+
+      if (ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        let detectedHands: HandLandmarks[] = [];
+        let detectedPose: PoseLandmarks | null = null;
+
+        // If Student role, run MediaPipe recognition
+        if (currentUser.role === 'student') {
+          if (poseLandmarkerRef.current) {
+            try {
+              const pRes = poseLandmarkerRef.current.detectForVideo(video, now);
+              if (pRes.landmarks && pRes.landmarks.length > 0) {
+                detectedPose = pRes.landmarks[0].map((pt: any) => ({
+                  x: pt.x,
+                  y: pt.y,
+                  z: pt.z || 0,
+                  visibility: pt.visibility !== undefined ? pt.visibility : 1,
+                }));
+              }
+            } catch {
+              // ignore
+            }
+          }
+
+          if (handLandmarkerRef.current) {
+            try {
+              const hRes = handLandmarkerRef.current.detectForVideo(video, now);
+              if (hRes.landmarks && hRes.landmarks.length > 0) {
+                detectedHands = hRes.landmarks.map((hand: any) =>
+                  hand.map((pt: any) => ({ x: pt.x, y: pt.y, z: pt.z || 0 }))
+                );
+              }
+            } catch {
+              // ignore
+            }
+          }
+
+          drawSkeleton(ctx, detectedHands, detectedPose, canvas.width, canvas.height);
+
+          if (detectedHands.length > 0) {
+            const signResult = classifierRef.current.evaluate(detectedHands, detectedPose);
+            if (signResult) {
+              setLatestRecognizedSign(`${signResult.gesture.name} (${signResult.gesture.hindiMeaning})`);
+              setTimeout(() => setLatestRecognizedSign(null), 4000);
+
+              if (ttsEnabled) {
+                ttsService.speak(`${currentUser.name} signed: ${signResult.gesture.englishMeaning}`);
+              }
+
+              const newCaption: CaptionEntry = {
+                id: `meet-isl-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+                sender: `${currentUser.name} (ISL)`,
+                role: 'student',
+                type: 'sign',
+                text: `${signResult.gesture.englishMeaning} (${signResult.gesture.hindiMeaning})`,
+                timestamp: Date.now(),
+                confidence: signResult.confidence,
+              };
+              onNewCaption(newCaption);
+            }
+          }
+        }
+      }
+
+      isInferringRef.current = false;
+    }
+
+    animFrameId.current = requestAnimationFrame(runLoop);
+  }, [currentUser, drawSkeleton, onNewCaption, ttsEnabled]);
+
+  const addTrackToPeers = (track: MediaStreamTrack) => {
+    peerConnectionsRef.current.forEach((peer) => {
+      const sender = peer.getSenders().find((item) => item.track?.kind === track.kind || !item.track);
+      if (sender) {
+        void sender.replaceTrack(track).catch((error: unknown) => {
+          setMediaError(error instanceof Error ? error.message : 'Could not attach a media track.');
+        });
+      } else {
+        peer.addTrack(track, localMediaStreamRef.current);
+      }
+    });
+  };
+
+  // Start Camera
+  const startCamera = async () => {
+    setMediaError(null);
+    if (currentUser.role === 'student') {
+      await initLandmarker();
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera access requires HTTPS or localhost in a supported browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        audio: false,
+      });
+
+      const videoTrack = stream.getVideoTracks()[0];
+      if (!videoTrack) throw new Error('No camera track was returned by the browser.');
+      localMediaStreamRef.current.addTrack(videoTrack);
+      addTrackToPeers(videoTrack);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = new MediaStream([videoTrack]);
+        await localVideoRef.current.play();
+      }
+      setIsCamOn(true);
+    } catch (error) {
+      setIsCamOn(false);
+      setMediaError(error instanceof Error ? error.message : 'Camera access failed. Check browser permissions.');
+    }
+  };
+
+  // Stop Camera
+  const stopCamera = useCallback(() => {
+    localMediaStreamRef.current.getVideoTracks().forEach((track) => {
+      track.stop();
+      localMediaStreamRef.current.removeTrack(track);
+      peerConnectionsRef.current.forEach((peer) => {
+        const sender = peer.getSenders().find((item) => item.track === track);
+        if (sender) {
+          void sender.replaceTrack(null).catch((error: unknown) => {
+            setMediaError(error instanceof Error ? error.message : 'Could not stop the camera track.');
+          });
+        }
+      });
+    });
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    if (animFrameId.current) {
+      cancelAnimationFrame(animFrameId.current);
+      animFrameId.current = null;
+    }
+    setIsCamOn(false);
+  }, []);
+
+  const toggleMic = async () => {
+    setMediaError(null);
+    if (isMicOn) {
+      localMediaStreamRef.current.getAudioTracks().forEach((track) => {
+        track.stop();
+        localMediaStreamRef.current.removeTrack(track);
+        peerConnectionsRef.current.forEach((peer) => {
+          const sender = peer.getSenders().find((item) => item.track === track);
+          if (sender) {
+            void sender.replaceTrack(null).catch((error: unknown) => {
+              setMediaError(error instanceof Error ? error.message : 'Could not stop the microphone track.');
+            });
+          }
+        });
+      });
+      if (currentUser.role === 'teacher') speechService.stop();
+      setIsMicOn(false);
+      return;
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Microphone access requires HTTPS or localhost in a supported browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      const audioTrack = stream.getAudioTracks()[0];
+      if (!audioTrack) throw new Error('No microphone track was returned by the browser.');
+      localMediaStreamRef.current.addTrack(audioTrack);
+      addTrackToPeers(audioTrack);
+      setIsMicOn(true);
+      if (currentUser.role === 'teacher') {
+        speechService.start();
+        if (!speechService.isSupported()) {
+          setMediaError('Meeting audio is connected, but speech captions are not supported in this browser.');
+        }
+      }
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Microphone access failed. Check browser permissions.');
+    }
+  };
+
+  useEffect(() => {
+    if (isCamOn) {
+      animFrameId.current = requestAnimationFrame(processFrame);
+    }
+    return () => {
+      if (animFrameId.current) {
+        cancelAnimationFrame(animFrameId.current);
+        animFrameId.current = null;
+      }
+    };
+  }, [isCamOn, processFrame]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    const localStream = localMediaStreamRef.current;
+    return () => {
+      stopCamera();
+      localStream.getTracks().forEach((track) => track.stop());
+      if (currentUser.role === 'teacher') {
+        speechService.stop();
+      }
+    };
+  }, [currentUser.role, speechService, stopCamera]);
+
+  // Quick Sign Broadcast
+  const sendManualSign = (gestureKey: string) => {
+    const gesture = ISL_CLASSROOM_DICTIONARY[gestureKey];
+    if (!gesture) return;
+
+    if (ttsEnabled) {
+      ttsService.speak(`${currentUser.name} signed: ${gesture.englishMeaning}`);
+    }
+
+    setLatestRecognizedSign(`${gesture.name} (${gesture.hindiMeaning})`);
+    setTimeout(() => setLatestRecognizedSign(null), 4000);
+
+    const newCaption: CaptionEntry = {
+      id: `meet-manual-isl-${Date.now()}`,
+      sender: `${currentUser.name} (ISL)`,
+      role: 'student',
+      type: 'sign',
+      text: `${gesture.englishMeaning} (${gesture.hindiMeaning})`,
+      timestamp: Date.now(),
+      confidence: 1.0,
+    };
+    onNewCaption(newCaption);
+  };
+
+  // Filtered Transcripts
+  const teacherCaptions = captions.filter((c) => c.role === 'teacher' || c.type === 'speech');
+  const studentCaptions = captions.filter((c) => c.role === 'student' || c.type === 'sign');
+
+  const filteredCaptions = (
+    transcriptFilter === 'teacher'
+      ? teacherCaptions
+      : transcriptFilter === 'student'
+      ? studentCaptions
+      : captions
+  ).filter((c) => {
+    if (!searchQuery.trim()) return true;
+    const query = searchQuery.toLowerCase();
+    return c.text.toLowerCase().includes(query) || c.sender.toLowerCase().includes(query);
+  });
+
+  const copyRoomInvite = async () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', roomId);
+    url.searchParams.set('meeting', '1');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(url.toString());
+      setMediaError(null);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setMediaError('Could not copy the invite link. Copy this URL from the address bar: ' + url.toString());
+    }
+  };
+
+  // Determine Video Tile Roles
+  const isLocalTeacher = currentUser.role === 'teacher';
+
+  return (
+    <div className="flex-1 flex flex-col bg-slate-950 text-slate-100 min-h-[calc(100vh-70px)]">
+      {/* 1. Meeting Top Bar */}
+      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-3 sm:px-5 py-2.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+            <h1 className="text-sm sm:text-base font-bold text-white m-0">
+              Live Classroom Meet
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800 border border-slate-700 text-xs font-mono text-emerald-400">
+            <span>Room: {roomId}</span>
+          </div>
+
+          <div className="flex items-center gap-1 text-xs text-slate-400 font-mono">
+            <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            <span>{formatTimer(meetingSeconds)}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Copy Meeting Link */}
+          <button
+            type="button"
+            id="copy-meet-link-btn"
+            aria-label="Copy meeting room invitation link"
+            onClick={copyRoomInvite}
+            className="min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition-colors"
+          >
+            {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+            <span className="hidden sm:inline">{copiedLink ? 'Link Copied!' : 'Invite Link'}</span>
+          </button>
+
+          {/* AI Notes Button */}
+          <button
+            type="button"
+            id="meeting-generate-notes-btn"
+            aria-label="Generate AI notes from meeting transcript"
+            onClick={onOpenNotes}
+            className="min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md transition-all border border-indigo-400/30"
+          >
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">AI Notes & PDF</span>
+          </button>
+
+          {/* Leave Meeting Button */}
+          <button
+            type="button"
+            id="leave-meeting-btn"
+            aria-label="Leave meeting room"
+            onClick={onLeaveMeeting}
+            className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/30 transition-all border border-rose-500"
+          >
+            <PhoneOff className="w-4 h-4" aria-hidden="true" />
+            <span>Leave</span>
+          </button>
+        </div>
+      </header>
+
+      {/* 2. Main Stage: Dual Video Grid & Transcript Side Pane */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4 overflow-hidden">
+        {mediaError && (
+          <div
+            role="alert"
+            className="lg:col-span-12 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+            <span>{mediaError}</span>
+          </div>
+        )}
+        {/* Left / Center Video Stage (Col 7-8) */}
+        <div className="lg:col-span-8 flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+            {/* TILE A: Teacher Video Stream */}
+            <div className="relative aspect-video sm:aspect-auto sm:min-h-[280px] bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between shadow-xl">
+              {/* Top Meta Header */}
+              <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between pointer-events-none">
+                <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-sky-300 border border-sky-500/30">
+                  <Radio className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                  <span>{isLocalTeacher ? `${currentUser.name} (You - Teacher)` : remotePeerStatus?.name || 'Prof. Sharma (Teacher)'}</span>
+                </span>
+
+                <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                  (isLocalTeacher ? isMicOn : remotePeerStatus?.isMicOn ?? true)
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}>
+                  {(isLocalTeacher ? isMicOn : remotePeerStatus?.isMicOn ?? true) ? 'LIVE VOICE' : 'MUTED'}
+                </span>
+              </div>
+
+              {/* Video Surface */}
+              <div className="relative w-full h-full flex items-center justify-center bg-slate-950">
+                {isLocalTeacher ? (
+                  <>
+                    <video
+                      ref={localVideoRef}
+                      playsInline
+                      muted
+                      aria-label="Teacher local webcam stream"
+                      className={`w-full h-full object-cover transform -scale-x-100 ${isCamOn ? '' : 'hidden'}`}
+                    />
+                    {!isCamOn && (
+                    <div className="flex flex-col items-center justify-center text-slate-500 p-6">
+                      <div className="w-14 h-14 rounded-2xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center mb-2 text-sky-400">
+                        <VideoOff className="w-7 h-7" aria-hidden="true" />
+                      </div>
+                      <span className="text-xs font-bold text-slate-300">Teacher Camera Off</span>
+                      <span className="text-[11px] text-slate-500">Audio broadcast remains active</span>
+                    </div>
+                    )}
+                  </>
+                ) : (
+                  /* Remote Teacher Video */
+                  remoteStream ? (
+                    <video
+                      ref={remoteVideoRef}
+                      autoPlay
+                      playsInline
+                      aria-label="Teacher live audio and video stream"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-slate-500 p-6 text-center">
+                      <Users className="w-8 h-8 text-slate-600 mb-2" aria-hidden="true" />
+                      <span className="text-xs font-bold text-slate-300">Awaiting Teacher Stream</span>
+                      <span className="text-[11px] text-slate-500">Teacher video or audio will appear here</span>
+                    </div>
+                  )
+                )}
+
+                {/* Teacher Subtitle Banner (Bottom of Tile) */}
+                <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 pointer-events-none">
+                  {(interimSpeech || (isLocalTeacher && captions.filter((c) => c.role === 'teacher').slice(-1)[0])) && (
+                    <div className="bg-black/85 backdrop-blur-md border border-sky-500/40 rounded-xl px-3 py-1.5 shadow-lg">
+                      <div className="text-[10px] font-bold text-sky-400 uppercase tracking-wider mb-0.5">
+                        Teacher Speech Subtitles:
+                      </div>
+                      <p className="text-xs font-medium text-white m-0 truncate">
+                        {interimSpeech || captions.filter((c) => c.role === 'teacher').slice(-1)[0]?.text}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* TILE B: Student ISL Video Stream */}
+            <div className="relative aspect-video sm:aspect-auto sm:min-h-[280px] bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between shadow-xl">
+              {/* Top Meta Header */}
+              <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between pointer-events-none">
+                <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-indigo-300 border border-indigo-500/30">
+                  <HandMetal className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+                  <span>{!isLocalTeacher ? `${currentUser.name} (You - ISL)` : remotePeerStatus?.name || 'Priya (Student - ISL)'}</span>
+                </span>
+
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
+                  <Activity className="w-3 h-3 text-cyan-400" aria-hidden="true" />
+                  <span>ISL Vision</span>
+                </span>
+              </div>
+
+              {/* Video Surface */}
+              <div className="relative w-full h-full flex items-center justify-center bg-slate-950">
+                {!isLocalTeacher ? (
+                  /* Student Local Camera with Skeleton */
+                  <>
+                    <video
+                      ref={localVideoRef}
+                      playsInline
+                      muted
+                      aria-label="Student local sign camera stream"
+                      className={`w-full h-full object-cover transform -scale-x-100 ${isCamOn ? '' : 'hidden'}`}
+                    />
+                    {isCamOn && (
+                    <>
+                      <canvas
+                        ref={localCanvasRef}
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover pointer-events-none transform -scale-x-100"
+                      />
+                    </>
+                    )}
+                    {!isCamOn && (
+                    <div className="flex flex-col items-center justify-center text-slate-500 p-6 text-center">
+                      <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-2 text-indigo-400">
+                        <VideoOff className="w-7 h-7" aria-hidden="true" />
+                      </div>
+                      <span className="text-xs font-bold text-slate-300">Sign Camera Standby</span>
+                      <span className="text-[11px] text-slate-500">Enable camera below to track ISL gestures</span>
+                    </div>
+                    )}
+                  </>
+                ) : (
+                  /* Remote Student Video */
+                  remoteStream ? (
+                    <video
+                      ref={remoteVideoRef}
+                      autoPlay
+                      playsInline
+                      aria-label="Student live audio and video stream"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-slate-500 p-6 text-center">
+                      <Users className="w-8 h-8 text-slate-600 mb-2" aria-hidden="true" />
+                      <span className="text-xs font-bold text-slate-300">Awaiting Student Stream</span>
+                      <span className="text-[11px] text-slate-500">Student camera and sign skeleton will show here</span>
+                    </div>
+                  )
+                )}
+
+                {/* Sign Translation Banner (Bottom of Tile) */}
+                <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 pointer-events-none">
+                  {(latestRecognizedSign || captions.filter((c) => c.role === 'student').slice(-1)[0]) && (
+                    <div className="bg-black/85 backdrop-blur-md border border-indigo-500/40 rounded-xl px-3 py-1.5 shadow-lg">
+                      <div className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-0.5 flex items-center justify-between">
+                        <span>Recognized ISL Sign:</span>
+                        <span className="text-emerald-400 font-normal">Translated to Voice</span>
+                      </div>
+                      <p className="text-xs font-bold text-white m-0 truncate">
+                        {latestRecognizedSign || captions.filter((c) => c.role === 'student').slice(-1)[0]?.text}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick ISL Express Bar for Instant Classroom Communication */}
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <HandMetal className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+                <span>Quick Sign Express:</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-1 max-w-lg">
+              <select
+                id="meet-sign-express-select"
+                aria-label="Select gesture to broadcast in meeting"
+                value={manualSignSelect}
+                onChange={(e) => setManualSignSelect(e.target.value)}
+                className="flex-1 min-h-[38px] bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Choose an ISL gesture to broadcast...</option>
+                {Object.values(ISL_CLASSROOM_DICTIONARY).map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} - {g.englishMeaning}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                id="meet-broadcast-sign-btn"
+                aria-label="Broadcast selected sign to meeting"
+                onClick={() => {
+                  if (manualSignSelect) {
+                    sendManualSign(manualSignSelect);
+                    setManualSignSelect('');
+                  }
+                }}
+                disabled={!manualSignSelect}
+                className="min-h-[38px] flex items-center justify-center gap-1 px-3 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 disabled:opacity-40 text-white text-xs font-bold transition-all shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Stage: Dedicated Real-Time Split Transcript (Col 4-5) */}
+        <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl flex flex-col overflow-hidden shadow-xl min-h-[350px]">
+          {/* Transcript Header & Tabs */}
+          <div className="p-3 border-b border-slate-800 bg-slate-950/70 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                <h2 className="text-xs sm:text-sm font-bold text-white m-0">
+                  Live Classroom Transcript
+                </h2>
+              </div>
+              <span className="text-[10px] px-2 py-0.5 rounded-full font-mono bg-sky-500/10 text-sky-400 border border-sky-500/20">
+                {captions.length} statements
+              </span>
+            </div>
+
+            {/* Split Filter Tabs */}
+            <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+              <button
+                type="button"
+                id="tab-filter-all"
+                aria-label="Show all statements"
+                onClick={() => setTranscriptFilter('all')}
+                className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-colors ${
+                  transcriptFilter === 'all'
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All ({captions.length})
+              </button>
+              <button
+                type="button"
+                id="tab-filter-teacher"
+                aria-label="Filter teacher speech statements"
+                onClick={() => setTranscriptFilter('teacher')}
+                className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-colors ${
+                  transcriptFilter === 'teacher'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-sky-300'
+                }`}
+              >
+                Teacher ({teacherCaptions.length})
+              </button>
+              <button
+                type="button"
+                id="tab-filter-student"
+                aria-label="Filter student sign statements"
+                onClick={() => setTranscriptFilter('student')}
+                className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-colors ${
+                  transcriptFilter === 'student'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-indigo-300'
+                }`}
+              >
+                Student ({studentCaptions.length})
+              </button>
+            </div>
+
+            {/* Search filter */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 transform -translate-y-1/2" aria-hidden="true" />
+              <input
+                type="text"
+                id="meeting-transcript-search"
+                placeholder="Search transcript..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
+
+          {/* Transcript List Feed (Latest on Top) */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+            {filteredCaptions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full py-10 text-center text-slate-500">
+                <MessageSquare className="w-8 h-8 text-slate-700 mb-2" aria-hidden="true" />
+                <p className="text-xs m-0">No statements recorded in this view.</p>
+                <p className="text-[11px] text-slate-600 m-0 mt-0.5">Teacher speech and student signs stream in real time.</p>
+              </div>
+            ) : (
+              [...filteredCaptions].reverse().map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`p-3 rounded-xl border text-xs transition-all ${
+                    entry.role === 'teacher'
+                      ? 'bg-sky-950/20 border-sky-800/40 text-slate-100'
+                      : 'bg-indigo-950/20 border-indigo-800/40 text-slate-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className={`font-bold flex items-center gap-1.5 ${
+                      entry.role === 'teacher' ? 'text-sky-300' : 'text-indigo-300'
+                    }`}>
+                      {entry.role === 'teacher' ? (
+                        <Radio className="w-3 h-3 text-sky-400" aria-hidden="true" />
+                      ) : (
+                        <HandMetal className="w-3 h-3 text-indigo-400" aria-hidden="true" />
+                      )}
+                      <span>{entry.sender}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-200 leading-relaxed m-0">
+                    {entry.text}
+                  </p>
+
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                    <span className="uppercase tracking-wider">
+                      {entry.type === 'speech' ? 'Spoken Voice' : 'ISL Sign Gesture'}
+                    </span>
+                    {entry.confidence && (
+                      <span>{(entry.confidence * 100).toFixed(0)}% accuracy</span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Meeting Bottom Controls Bar (Zoom / Google Meet style) */}
+      <footer className="border-t border-slate-800 bg-slate-900/95 backdrop-blur-md px-4 py-3 flex items-center justify-center gap-3 flex-wrap">
+        {/* Mic Toggle Button */}
+        <button
+          type="button"
+          id="meet-mic-toggle-btn"
+          aria-label={isMicOn ? 'Mute Microphone' : 'Unmute Microphone'}
+          onClick={toggleMic}
+          className={`min-h-[48px] px-4 rounded-xl flex items-center gap-2 text-xs font-bold transition-all border shadow-md ${
+            isMicOn
+              ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500 shadow-rose-600/20'
+              : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+          }`}
+        >
+          {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+          <span>{isMicOn ? 'Mute Mic' : 'Unmute Mic'}</span>
+        </button>
+
+        {/* Camera Toggle Button */}
+        <button
+          type="button"
+          id="meet-cam-toggle-btn"
+          aria-label={isCamOn ? 'Turn Camera Off' : 'Turn Camera On'}
+          onClick={() => {
+            if (isCamOn) stopCamera();
+            else startCamera();
+          }}
+          className={`min-h-[48px] px-4 rounded-xl flex items-center gap-2 text-xs font-bold transition-all border shadow-md ${
+            isCamOn
+              ? 'bg-sky-600 hover:bg-sky-500 text-white border-sky-400 shadow-sky-600/20'
+              : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+          }`}
+        >
+          {isCamOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+          <span>{isCamOn ? 'Stop Camera' : 'Start Camera'}</span>
+        </button>
+
+        {/* Body Skeleton Overlay Toggle (When camera is on) */}
+        {isCamOn && (
+          <button
+            type="button"
+            id="meet-skeleton-toggle-btn"
+            aria-label={bodySkeletonOn ? 'Hide Pose Skeleton' : 'Show Pose Skeleton'}
+            onClick={() => setBodySkeletonOn(!bodySkeletonOn)}
+            className={`min-h-[48px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border transition-all ${
+              bodySkeletonOn
+                ? 'bg-cyan-950/70 text-cyan-300 border-cyan-700/60'
+                : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}
+          >
+            <Activity className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+            <span className="hidden sm:inline">Skeleton: {bodySkeletonOn ? 'On' : 'Off'}</span>
+          </button>
+        )}
+
+        {/* Sign Vocalization TTS Toggle */}
+        <button
+          type="button"
+          id="meet-tts-toggle-btn"
+          aria-label={ttsEnabled ? 'Mute Sign Vocalization' : 'Enable Sign Vocalization'}
+          onClick={() => setTtsEnabled(!ttsEnabled)}
+          className={`min-h-[48px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border transition-all ${
+            ttsEnabled
+              ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+              : 'bg-slate-800 text-slate-400 border-slate-700'
+          }`}
+          title="Vocalize recognized ISL signs aloud via Text-to-Speech"
+        >
+          {ttsEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4" />}
+          <span className="hidden sm:inline">Vocalization</span>
+        </button>
+
+        {/* Download Notes PDF from Meet */}
+        <button
+          type="button"
+          id="meet-notes-btn"
+          aria-label="Generate & download meeting notes PDF"
+          onClick={onOpenNotes}
+          className="min-h-[48px] px-4 rounded-xl flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white text-xs font-bold shadow-lg shadow-indigo-600/25 transition-all border border-indigo-400/30"
+        >
+          <FileDown className="w-4 h-4" aria-hidden="true" />
+          <span>Meeting Notes & PDF</span>
+        </button>
+      </footer>
+    </div>
+  );
+};

@@ -8,12 +8,15 @@ import {
   BookOpen, 
   Sparkles, 
   Users,
-  LogOut
+  LogOut,
+  Video,
+  VideoOff,
+  QrCode
 } from 'lucide-react';
+import { downloadQrClassroomPass } from '../services/qrService';
 
 interface NavbarProps {
   role: UserRole;
-  setRole: (r: UserRole) => void;
   ttsEnabled: boolean;
   setTtsEnabled: (enabled: boolean) => void;
   onOpenGuide: () => void;
@@ -21,11 +24,12 @@ interface NavbarProps {
   roomId: string;
   currentUser?: User | null;
   onLogout?: () => void;
+  isMeetingOpen?: boolean;
+  onToggleMeeting?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   role,
-  setRole,
   ttsEnabled,
   setTtsEnabled,
   onOpenGuide,
@@ -33,6 +37,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   roomId,
   currentUser,
   onLogout,
+  isMeetingOpen,
+  onToggleMeeting,
 }) => {
   return (
     <header 
@@ -66,8 +72,24 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </div>
 
-          {/* Mobile-only Controls (TTS & Logout) */}
+          {/* Mobile-only Controls */}
           <div className="flex items-center gap-1.5 sm:hidden">
+            {onToggleMeeting && (
+              <button
+                type="button"
+                id="mobile-meet-toggle"
+                aria-label={isMeetingOpen ? 'Exit Meeting Room' : 'Join Live Meeting Room'}
+                onClick={onToggleMeeting}
+                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-colors ${
+                  isMeetingOpen
+                    ? 'bg-rose-600 text-white border-rose-500 shadow-md'
+                    : 'bg-indigo-600 text-white border-indigo-500 shadow-md'
+                }`}
+              >
+                {isMeetingOpen ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              </button>
+            )}
+
             <button
               type="button"
               id="mobile-tts-toggle"
@@ -97,75 +119,80 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Center: Role Switcher & User Profile Pill */}
-        <div className="flex items-center justify-center gap-2 flex-wrap">
+        {/* Center: Authoritative User Profile & Role Portal Badge */}
+        <div className="flex items-center justify-center gap-2.5 flex-wrap">
           {currentUser && (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 shadow-inner">
               <div 
                 className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold select-none ${
                   currentUser.role === 'teacher'
                     ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                     : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
                 }`}
-                title={`Signed in as ${currentUser.name} (${currentUser.role})`}
+                title={`Signed in as ${currentUser.name}`}
               >
                 {currentUser.name.trim().slice(0, 2).toUpperCase()}
               </div>
               <div className="flex flex-col text-left">
-                <span className="text-xs font-bold text-white leading-tight max-w-[120px] sm:max-w-[160px] truncate">
+                <span className="text-xs font-bold text-white leading-tight max-w-[130px] sm:max-w-[180px] truncate">
                   {currentUser.name}
                 </span>
-                <span className="text-[10px] text-slate-400 capitalize flex items-center gap-1">
-                  <span className={`w-1.5 h-1.5 rounded-full ${currentUser.role === 'teacher' ? 'bg-sky-400' : 'bg-indigo-400'}`} />
-                  <span>{currentUser.role}</span>
+                <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
+                  {currentUser.email}
                 </span>
               </div>
             </div>
           )}
 
-          {/* Role Switcher */}
-          <div 
-            role="radiogroup" 
-            aria-label="User classroom role"
-            className="flex items-center bg-slate-950/90 p-1 rounded-xl border border-slate-800 shadow-inner"
-          >
-            <button
-              type="button"
-              id="role-teacher-btn"
-              role="radio"
-              aria-checked={role === 'teacher'}
-              aria-label="Switch to Teacher Speech Mode"
-              onClick={() => setRole('teacher')}
-              className={`flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all border ${
-                role === 'teacher'
-                  ? 'bg-sky-500 text-white border-sky-400 shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60 border-transparent'
-              }`}
+          {/* Dedicated Non-switchable Role Mode Badge */}
+          {role === 'teacher' ? (
+            <div 
+              aria-label="Teacher Audio Broadcast Portal"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-sky-500/15 text-sky-300 border border-sky-500/30 text-xs font-bold shadow-md shadow-sky-500/5"
             >
-              <Mic className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Teacher</span>
-            </button>
-            <button
-              type="button"
-              id="role-student-btn"
-              role="radio"
-              aria-checked={role === 'student'}
-              aria-label="Switch to Student Sign Language and Captions Mode"
-              onClick={() => setRole('student')}
-              className={`flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all border ${
-                role === 'student'
-                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60 border-transparent'
-              }`}
+              <Mic className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+              <span>Teacher Portal (Speech Mode)</span>
+            </div>
+          ) : (
+            <div 
+              aria-label="Student Indian Sign Language Portal"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-xs font-bold shadow-md shadow-indigo-500/5"
             >
-              <HandMetal className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Student (ISL)</span>
-            </button>
-          </div>
+              <HandMetal className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
+              <span>Student Portal (ISL Sign Mode)</span>
+            </div>
+          )}
         </div>
 
-        {/* Right Tools (ISL Guide, Notes, Desktop TTS, Logout) */}
+        {/* Right Tools (Live Meet, ISL Guide, Notes, Desktop TTS, Logout) */}
         <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
+          {/* Live Meeting Room Trigger */}
+          {onToggleMeeting && (
+            <button
+              type="button"
+              id="nav-meeting-room-btn"
+              aria-label={isMeetingOpen ? 'Exit Meeting Room' : 'Start or Join Live Meeting Room'}
+              onClick={onToggleMeeting}
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shadow-md transition-all border ${
+                isMeetingOpen
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500 shadow-rose-600/20'
+                  : 'bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white border-emerald-400/40 shadow-emerald-600/20'
+              }`}
+            >
+              {isMeetingOpen ? (
+                <>
+                  <VideoOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Exit Meet</span>
+                </>
+              ) : (
+                <>
+                  <Video className="w-4 h-4 shrink-0 animate-pulse text-emerald-200" aria-hidden="true" />
+                  <span>Live Meet</span>
+                </>
+              )}
+            </button>
+          )}
+
           {/* ISL Guide Trigger */}
           <button
             type="button"
@@ -177,6 +204,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             <BookOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
             <span className="hidden md:inline">ISL Guide</span>
           </button>
+
+          {/* QRM Pass Trigger */}
+          {currentUser && (
+            <button
+              type="button"
+              id="nav-qrm-pass-btn"
+              aria-label="Download QRM Digital Classroom Pass"
+              onClick={() => downloadQrClassroomPass(currentUser)}
+              className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-sky-950/60 hover:text-sky-300 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
+              title="Download QRM Classroom ID Card"
+            >
+              <QrCode className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">QRM Pass</span>
+            </button>
+          )}
 
           {/* AI Notes Trigger */}
           <button

@@ -54,3 +54,12 @@ export interface ClassroomRoom {
   studentCount: number;
   isRecording: boolean;
 }
+
+export interface MeetingParticipant {
+  id: string;
+  name: string;
+  role: 'teacher' | 'student';
+  hasCamera: boolean;
+  hasMic: boolean;
+  joinedAt: number;
+}

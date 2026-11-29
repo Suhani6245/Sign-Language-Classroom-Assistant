@@ -1,4 +1,4 @@
-import type { LectureSummary } from '../types';
+import type { LectureSummary, CaptionEntry } from '../types';
 
 /**
  * Escapes characters for PDF literal text strings
@@ -33,14 +33,14 @@ function wordWrap(text: string, maxChars: number): string[] {
 }
 
 /**
- * Generates a valid standard PDF 1.4 binary Blob from a LectureSummary
+ * Generates a valid standard PDF 1.4 binary Blob from a LectureSummary and optional real-time transcript
  */
-export function generateLectureNotesPDFBlob(summary: LectureSummary): Blob {
+export function generateLectureNotesPDFBlob(summary: LectureSummary, captions?: CaptionEntry[]): Blob {
   const pageWidth = 595.28; // Standard A4 width in points
   const pageHeight = 841.89; // Standard A4 height in points
   const margin = 48;
   const contentWidth = pageWidth - margin * 2;
-  const bottomMargin = 60;
+  const bottomMargin = 55;
 
   const pages: string[] = [];
   let currentOps: string[] = [];
@@ -98,48 +98,77 @@ export function generateLectureNotesPDFBlob(summary: LectureSummary): Blob {
   currentY -= 12;
 
   // --- Section 2: Vocabulary & Concepts Glossary ---
-  checkPageBreak(40);
-  currentOps.push(`q 0.92 0.95 0.99 rg 48 ${currentY - 14} ${contentWidth} 18 re f Q`);
-  currentOps.push(`BT /F2 11 Tf 0.08 0.35 0.65 rg 54 ${currentY - 10} Td (2. VOCABULARY & KEY CONCEPTS) Tj ET`);
-  currentY -= 26;
+  if (summary.keyTerms && summary.keyTerms.length > 0) {
+    checkPageBreak(40);
+    currentOps.push(`q 0.92 0.95 0.99 rg 48 ${currentY - 14} ${contentWidth} 18 re f Q`);
+    currentOps.push(`BT /F2 11 Tf 0.08 0.35 0.65 rg 54 ${currentY - 10} Td (2. VOCABULARY & KEY CONCEPTS) Tj ET`);
+    currentY -= 26;
 
-  for (const term of summary.keyTerms) {
-    const wrappedDef = wordWrap(term.definition, 80);
-    checkPageBreak(wrappedDef.length * 13 + 24);
-    const boxHeight = wrappedDef.length * 13 + 18;
-    currentOps.push(`q 0.96 0.97 0.99 rg 48 ${currentY - 12 - wrappedDef.length * 13} ${contentWidth} ${boxHeight} re f Q`);
-    currentOps.push(`q 0.20 0.65 0.85 rg 48 ${currentY - 12 - wrappedDef.length * 13} 3 ${boxHeight} re f Q`);
-    currentOps.push(`BT /F2 10 Tf 0.12 0.25 0.50 rg 58 ${currentY} Td (${escapePdfText(term.term)}) Tj ET`);
-    currentY -= 14;
-    for (const line of wrappedDef) {
-      currentOps.push(`BT /F1 9 Tf 0.28 0.28 0.28 rg 58 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
-      currentY -= 13;
+    for (const term of summary.keyTerms) {
+      const wrappedDef = wordWrap(term.definition, 80);
+      checkPageBreak(wrappedDef.length * 13 + 24);
+      const boxHeight = wrappedDef.length * 13 + 18;
+      currentOps.push(`q 0.96 0.97 0.99 rg 48 ${currentY - 12 - wrappedDef.length * 13} ${contentWidth} ${boxHeight} re f Q`);
+      currentOps.push(`q 0.20 0.65 0.85 rg 48 ${currentY - 12 - wrappedDef.length * 13} 3 ${boxHeight} re f Q`);
+      currentOps.push(`BT /F2 10 Tf 0.12 0.25 0.50 rg 58 ${currentY} Td (${escapePdfText(term.term)}) Tj ET`);
+      currentY -= 14;
+      for (const line of wrappedDef) {
+        currentOps.push(`BT /F1 9 Tf 0.28 0.28 0.28 rg 58 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
+        currentY -= 13;
+      }
+      currentY -= 10;
     }
-    currentY -= 10;
+    currentY -= 12;
   }
-  currentY -= 12;
 
   // --- Section 3: Review & Revision Questions ---
-  checkPageBreak(40);
-  currentOps.push(`q 0.92 0.95 0.99 rg 48 ${currentY - 14} ${contentWidth} 18 re f Q`);
-  currentOps.push(`BT /F2 11 Tf 0.08 0.35 0.65 rg 54 ${currentY - 10} Td (3. REVISION QUIZ QUESTIONS) Tj ET`);
-  currentY -= 26;
+  if (summary.quizQuestions && summary.quizQuestions.length > 0) {
+    checkPageBreak(40);
+    currentOps.push(`q 0.92 0.95 0.99 rg 48 ${currentY - 14} ${contentWidth} 18 re f Q`);
+    currentOps.push(`BT /F2 11 Tf 0.08 0.35 0.65 rg 54 ${currentY - 10} Td (3. REVISION QUIZ QUESTIONS) Tj ET`);
+    currentY -= 26;
 
-  for (let idx = 0; idx < summary.quizQuestions.length; idx++) {
-    const q = summary.quizQuestions[idx];
-    const wrappedQ = wordWrap(`${idx + 1}. ${q.question}`, 80);
-    const wrappedA = wordWrap(`Answer: ${q.answer}`, 78);
-    checkPageBreak((wrappedQ.length + wrappedA.length) * 13 + 18);
+    for (let idx = 0; idx < summary.quizQuestions.length; idx++) {
+      const q = summary.quizQuestions[idx];
+      const wrappedQ = wordWrap(`${idx + 1}. ${q.question}`, 80);
+      const wrappedA = wordWrap(`Answer: ${q.answer}`, 78);
+      checkPageBreak((wrappedQ.length + wrappedA.length) * 13 + 18);
 
-    for (const line of wrappedQ) {
-      currentOps.push(`BT /F2 9.5 Tf 0.18 0.22 0.35 rg 54 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
-      currentY -= 13;
+      for (const line of wrappedQ) {
+        currentOps.push(`BT /F2 9.5 Tf 0.18 0.22 0.35 rg 54 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
+        currentY -= 13;
+      }
+      for (const line of wrappedA) {
+        currentOps.push(`BT /F1 9 Tf 0.10 0.48 0.25 rg 64 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
+        currentY -= 13;
+      }
+      currentY -= 8;
     }
-    for (const line of wrappedA) {
-      currentOps.push(`BT /F1 9 Tf 0.10 0.48 0.25 rg 64 ${currentY} Td (${escapePdfText(line)}) Tj ET`);
-      currentY -= 13;
+    currentY -= 12;
+  }
+
+  // --- Section 4: Live Verified Classroom Transcript Log ---
+  if (captions && captions.length > 0) {
+    checkPageBreak(40);
+    currentOps.push(`q 0.92 0.95 0.99 rg 48 ${currentY - 14} ${contentWidth} 18 re f Q`);
+    currentOps.push(`BT /F2 11 Tf 0.08 0.35 0.65 rg 54 ${currentY - 10} Td (4. LIVE CLASSROOM TRANSCRIPT LOG (${captions.length} STATEMENTS)) Tj ET`);
+    currentY -= 26;
+
+    for (const c of captions) {
+      const timeStr = new Date(c.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const roleBadge = c.role === 'teacher' ? '[TEACHER - VOICE]' : '[STUDENT - ISL SIGN]';
+      const headerLine = `${timeStr} ${roleBadge} ${c.sender}:`;
+      const wrappedText = wordWrap(c.text, 78);
+      checkPageBreak((wrappedText.length + 1) * 12 + 12);
+
+      currentOps.push(`BT /F2 8.5 Tf 0.20 0.30 0.50 rg 54 ${currentY} Td (${escapePdfText(headerLine)}) Tj ET`);
+      currentY -= 12;
+      for (const tLine of wrappedText) {
+        currentOps.push(`BT /F1 8.5 Tf 0.15 0.15 0.15 rg 64 ${currentY} Td (${escapePdfText(tLine)}) Tj ET`);
+        currentY -= 11;
+      }
+      currentY -= 4;
     }
-    currentY -= 8;
   }
 
   // Push final page
@@ -181,22 +210,26 @@ export function generateLectureNotesPDFBlob(summary: LectureSummary): Blob {
 
     const encoder = new TextEncoder();
     const streamBytes = encoder.encode(streamContent);
-    const contentObjNum = addObj(`<< /Length ${streamBytes.length} >>\nstream\n${streamContent}\nendstream`);
+    const streamLen = streamBytes.length;
 
+    // Content stream object
+    const contentObjNum = addObj(`<< /Length ${streamLen} >>\nstream\n${streamContent}\nendstream`);
+
+    // Page object
     const pageObjNum = addObj(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Contents ${contentObjNum} 0 R /Resources << /Font << /F1 ${f1Num} 0 R /F2 ${f2Num} 0 R >> >> >>`
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth.toFixed(2)} ${pageHeight.toFixed(2)}] /Contents ${contentObjNum} 0 R /Resources << /Font << /F1 ${f1Num} 0 R /F2 ${f2Num} 0 R >> >> >>`
     );
     pageObjNums.push(pageObjNum);
   }
 
-  // Update Obj 2 (Pages)
+  // Update Obj 2: Pages dictionary with kids
   const kidsStr = pageObjNums.map((n) => `${n} 0 R`).join(' ');
-  objects[pagesObjIndex].content = `<< /Type /Pages /Kids [${kidsStr}] /Count ${totalPages} >>`;
+  objects[pagesObjIndex].content = `<< /Type /Pages /Count ${totalPages} /Kids [${kidsStr}] >>`;
 
-  // Build final document string
+  // Build binary string and cross-reference table
   let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';
-  const encoder = new TextEncoder();
   const xrefOffsets: number[] = [];
+  const encoder = new TextEncoder();
 
   for (const obj of objects) {
     xrefOffsets[obj.num] = encoder.encode(out).length;
@@ -219,8 +252,8 @@ export function generateLectureNotesPDFBlob(summary: LectureSummary): Blob {
 /**
  * Initiates direct download of the PDF file in the user's browser
  */
-export function downloadLectureNotesPDF(summary: LectureSummary, filename?: string): void {
-  const blob = generateLectureNotesPDFBlob(summary);
+export function downloadLectureNotesPDF(summary: LectureSummary, captions?: CaptionEntry[], filename?: string): void {
+  const blob = generateLectureNotesPDFBlob(summary, captions);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -235,7 +268,7 @@ export function downloadLectureNotesPDF(summary: LectureSummary, filename?: stri
 /**
  * Opens a dedicated printable window with formatted print CSS and prompts window.print() (Save as PDF)
  */
-export function printLectureNotes(summary: LectureSummary): void {
+export function printLectureNotes(summary: LectureSummary, captions?: CaptionEntry[]): void {
   const dateStr = new Date(summary.generatedAt).toLocaleString();
   const printWindow = window.open('', '_blank', 'width=850,height=900');
   if (!printWindow) return;
@@ -342,6 +375,20 @@ export function printLectureNotes(summary: LectureSummary): void {
       border-radius: 4px;
       border: 1px solid #e2e8f0;
     }
+    .transcript-entry {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+    .transcript-meta {
+      font-weight: 700;
+      color: #0369a1;
+      margin-bottom: 2px;
+      font-size: 11px;
+    }
     .footer {
       margin-top: 30px;
       border-top: 1px solid #e2e8f0;
@@ -388,6 +435,22 @@ export function printLectureNotes(summary: LectureSummary): void {
       .join('')}
   </div>
 
+  ${
+    captions && captions.length > 0
+      ? `<div class="section">
+    <div class="section-title">4. Real-Time Classroom Transcript Log (${captions.length} Statements)</div>
+    ${captions
+      .map(
+        (c) => `<div class="transcript-entry">
+        <div class="transcript-meta">[${new Date(c.timestamp).toLocaleTimeString()}] ${c.sender} (${c.type.toUpperCase()}):</div>
+        <div>${c.text}</div>
+      </div>`
+      )
+      .join('')}
+  </div>`
+      : ''
+  }
+
   <div class="footer">
     <span>SignVani Inclusive Classroom Learning System</span>
     <span>A4 Study Sheet</span>
@@ -411,8 +474,8 @@ export function printLectureNotes(summary: LectureSummary): void {
 /**
  * Downloads notes formatted as Markdown (.md)
  */
-export function downloadLectureNotesMarkdown(summary: LectureSummary, filename?: string): void {
-  const content = `# Lecture Summary: ${summary.topic}
+export function downloadLectureNotesMarkdown(summary: LectureSummary, captions?: CaptionEntry[], filename?: string): void {
+  let content = `# Lecture Summary: ${summary.topic}
 Generated: ${new Date(summary.generatedAt).toLocaleString()}
 
 ## Key Takeaways
@@ -424,6 +487,15 @@ ${summary.keyTerms.map((k) => `### ${k.term}\n${k.definition}`).join('\n\n')}
 ## Review Questions
 ${summary.quizQuestions.map((q, i) => `${i + 1}. ${q.question}\nAnswer: ${q.answer}`).join('\n\n')}
 `;
+
+  if (captions && captions.length > 0) {
+    content += `\n## Real-Time Classroom Transcript Log (${captions.length} Statements)\n\n`;
+    content += captions
+      .map((c) => `- **[${new Date(c.timestamp).toLocaleTimeString()}] ${c.sender} (${c.type})**: ${c.text}`)
+      .join('\n');
+    content += '\n';
+  }
+
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -439,8 +511,8 @@ ${summary.quizQuestions.map((q, i) => `${i + 1}. ${q.question}\nAnswer: ${q.answ
 /**
  * Downloads notes formatted as clean Plain Text (.txt)
  */
-export function downloadLectureNotesText(summary: LectureSummary, filename?: string): void {
-  const content = `SIGNVANI INCLUSIVE CLASSROOM - STUDY NOTES
+export function downloadLectureNotesText(summary: LectureSummary, captions?: CaptionEntry[], filename?: string): void {
+  let content = `SIGNVANI INCLUSIVE CLASSROOM - STUDY NOTES
 Topic: ${summary.topic}
 Generated: ${new Date(summary.generatedAt).toLocaleString()}
 ============================================================
@@ -455,6 +527,15 @@ ${summary.keyTerms.map((k) => `  * ${k.term}:\n    ${k.definition}`).join('\n\n'
 ${summary.quizQuestions.map((q, i) => `  Q${i + 1}: ${q.question}\n  A: ${q.answer}`).join('\n\n')}
 ============================================================
 `;
+
+  if (captions && captions.length > 0) {
+    content += `\n4. CLASSROOM TRANSCRIPT LOG (${captions.length} STATEMENTS):\n`;
+    content += captions
+      .map((c) => `[${new Date(c.timestamp).toLocaleTimeString()}] ${c.sender} (${c.type}): ${c.text}`)
+      .join('\n');
+    content += '\n============================================================\n';
+  }
+
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

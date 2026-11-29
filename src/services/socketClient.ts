@@ -1,4 +1,4 @@
-import type { CaptionEntry, ClassroomRoom } from '../types';
+import type { CaptionEntry, ClassroomRoom, MeetingParticipant } from '../types';
 
 export type SocketMessage = 
   | { type: 'NEW_CAPTION'; caption: CaptionEntry }
@@ -6,7 +6,18 @@ export type SocketMessage =
   | { type: 'CLEAR_CAPTIONS'; roomId: string }
   | { type: 'ROOM_STATE'; room: ClassroomRoom }
   | { type: 'STUDENT_JOINED'; studentName: string }
-  | { type: 'TEACHER_STATUS'; isLive: boolean };
+  | { type: 'TEACHER_STATUS'; isLive: boolean }
+  | { type: 'PARTICIPANT_UPDATE'; role: 'teacher' | 'student'; name: string; isMicOn: boolean; isCamOn: boolean }
+  | { type: 'JOIN_MEETING'; participant: MeetingParticipant }
+  | { type: 'LEAVE_MEETING'; participantId: string }
+  | { type: 'MEETING_PARTICIPANTS'; participants: MeetingParticipant[] }
+  | {
+      type: 'WEBRTC_SIGNAL';
+      senderId: string;
+      targetId: string;
+      description?: RTCSessionDescriptionInit;
+      candidate?: RTCIceCandidateInit;
+    };
 
 export class ClassroomSocketClient {
   private ws: WebSocket | null = null;
@@ -15,6 +26,7 @@ export class ClassroomSocketClient {
   private onMessageCallbacks: ((msg: SocketMessage) => void)[] = [];
   private isConnected = false;
   private reconnectTimeout: any = null;
+  private pendingMessages: SocketMessage[] = [];
 
   constructor(roomId = 'class-101') {
     this.roomId = roomId;
@@ -37,19 +49,23 @@ export class ClassroomSocketClient {
 
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      // In Vite dev, port 3000 proxies /ws to backend on port 5000
       const host = window.location.port === '3000' 
         ? `${window.location.hostname}:5000` 
         : window.location.host;
-      const wsUrl = `${protocol}//${host}/ws/${this.roomId}`;
+      const wsUrl = `${protocol}//${host}/ws/${encodeURIComponent(this.roomId)}`;
 
-      this.ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
 
-      this.ws.onopen = () => {
+      ws.onopen = () => {
+        if (this.ws !== ws) return;
         this.isConnected = true;
+        for (const message of this.pendingMessages.splice(0)) {
+          ws.send(JSON.stringify(message));
+        }
       };
 
-      this.ws.onmessage = (event) => {
+      ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data) as SocketMessage;
           this.notify(data);
@@ -58,14 +74,15 @@ export class ClassroomSocketClient {
         }
       };
 
-      this.ws.onclose = () => {
+      ws.onclose = () => {
+        if (this.ws !== ws) return;
         this.isConnected = false;
         this.reconnectTimeout = setTimeout(() => this.connectWebSocket(), 3000);
       };
 
-      this.ws.onerror = () => {
+      ws.onerror = () => {
+        if (this.ws !== ws) return;
         this.isConnected = false;
-        // Non-blocking graceful fallback to BroadcastChannel
       };
     } catch {
       this.isConnected = false;
@@ -79,8 +96,10 @@ export class ClassroomSocketClient {
       try {
         this.ws.send(JSON.stringify(msg));
       } catch {
-        // Fallback
+        this.pendingMessages.push(msg);
       }
+    } else {
+      this.pendingMessages.push(msg);
     }
   }
 
@@ -98,7 +117,9 @@ export class ClassroomSocketClient {
   }
 
   public setRoom(roomId: string): void {
+    if (this.roomId === roomId) return;
     this.roomId = roomId;
+    this.pendingMessages = [];
     if (this.channel) {
       this.channel.close();
       this.channel = new BroadcastChannel(`signvani_room_${roomId}`);

@@ -20,7 +20,6 @@ interface TeacherPanelProps {
   onOpenNotes: () => void;
   captions: CaptionEntry[];
   teacherName: string;
-  setTeacherName: (name: string) => void;
 }
 
 export const TeacherPanel: React.FC<TeacherPanelProps> = ({
@@ -30,7 +29,6 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   onOpenNotes,
   captions,
   teacherName,
-  setTeacherName,
 }) => {
   const [isListening, setIsListening] = useState(false);
   const [currentLanguage, setCurrentLanguage] = useState('en-IN');
@@ -175,9 +173,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
       </div>
 
       {/* Main Broadcast Control Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center bg-slate-950/70 p-3 sm:p-4 rounded-xl border border-slate-800">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center bg-slate-950/70 p-3 sm:p-4 rounded-xl border border-slate-800">
         {/* Big Mic Button (44px+ touch target) */}
-        <div className="md:col-span-4 flex items-center gap-2">
+        <div className="md:col-span-7 flex items-center gap-2.5">
           <button
             type="button"
             id="mic-broadcast-toggle-btn"
@@ -215,23 +213,8 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           )}
         </div>
 
-        {/* Teacher Name Input with explicit label */}
-        <div className="md:col-span-4">
-          <label htmlFor="teacher-name-input" className="block text-xs font-semibold text-slate-300 mb-1">
-            Teacher / Speaker Name
-          </label>
-          <input
-            id="teacher-name-input"
-            type="text"
-            value={teacherName}
-            onChange={(e) => setTeacherName(e.target.value)}
-            placeholder="e.g. Prof. Sharma"
-            className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
-          />
-        </div>
-
         {/* Language Selector with explicit label */}
-        <div className="md:col-span-4">
+        <div className="md:col-span-5">
           <label htmlFor="classroom-language-select" className="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
             <Globe className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
             <span>Spoken Language</span>
@@ -240,7 +223,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             id="classroom-language-select"
             value={currentLanguage}
             onChange={handleLanguageChange}
-            className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+            className="w-full min-h-[48px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
           >
             <option value="en-IN">English (India) - en-IN</option>
             <option value="hi-IN">Hindi (हिंदी) - hi-IN</option>

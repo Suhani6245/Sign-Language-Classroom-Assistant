@@ -20,7 +20,6 @@ import { ttsService } from '../services/ttsService';
 interface SignCameraProps {
   onNewCaption: (caption: CaptionEntry) => void;
   studentName: string;
-  setStudentName: (name: string) => void;
   ttsEnabled: boolean;
   onOpenGuide: () => void;
 }
@@ -28,7 +27,6 @@ interface SignCameraProps {
 export const SignCamera: React.FC<SignCameraProps> = ({
   onNewCaption,
   studentName,
-  setStudentName,
   ttsEnabled,
   onOpenGuide,
 }) => {
@@ -550,60 +548,51 @@ export const SignCamera: React.FC<SignCameraProps> = ({
         </div>
       )}
 
-      {/* Student Configuration & Quick Sign Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-        {/* Student Name with explicit label */}
-        <div className="md:col-span-5">
-          <label htmlFor="student-name-input" className="block text-xs font-semibold text-slate-300 mb-1">
-            Student Name / Alias
-          </label>
-          <input
-            id="student-name-input"
-            type="text"
-            value={studentName}
-            onChange={(e) => setStudentName(e.target.value)}
-            placeholder="e.g. Priya"
-            className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-          />
+      {/* Quick Sign Shortcut Bar */}
+      <div className="bg-slate-950/80 p-3 sm:p-4 rounded-xl border border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/20">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <span>Quick Classroom ISL Sign Express</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-medium">Instant Sign</span>
+            </div>
+            <p className="text-[11px] text-slate-400 m-0">Select and broadcast signs directly without camera</p>
+          </div>
         </div>
 
-        {/* Quick Sign Shortcut Bar with explicit label */}
-        <div className="md:col-span-7">
-          <label htmlFor="manual-sign-select" className="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-            <span>Quick Classroom ISL Sign Express</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <select
-              id="manual-sign-select"
-              value={manualSignSelect}
-              onChange={(e) => setManualSignSelect(e.target.value)}
-              className="flex-1 min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-            >
-              <option value="">Choose a sign to broadcast...</option>
-              {Object.values(ISL_CLASSROOM_DICTIONARY).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} - {g.englishMeaning}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              id="broadcast-manual-sign-btn"
-              aria-label="Broadcast selected sign"
-              onClick={() => {
-                if (manualSignSelect) {
-                  sendManualSign(manualSignSelect);
-                  setManualSignSelect('');
-                }
-              }}
-              disabled={!manualSignSelect}
-              className="min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold border border-indigo-500 shadow-md transition-all shrink-0"
-            >
-              <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Broadcast</span>
-            </button>
-          </div>
+        <div className="flex items-center gap-2 flex-1 sm:max-w-md">
+          <select
+            id="manual-sign-select"
+            value={manualSignSelect}
+            onChange={(e) => setManualSignSelect(e.target.value)}
+            className="flex-1 min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+          >
+            <option value="">Choose a sign to broadcast...</option>
+            {Object.values(ISL_CLASSROOM_DICTIONARY).map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} - {g.englishMeaning}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            id="broadcast-manual-sign-btn"
+            aria-label="Broadcast selected sign"
+            onClick={() => {
+              if (manualSignSelect) {
+                sendManualSign(manualSignSelect);
+                setManualSignSelect('');
+              }
+            }}
+            disabled={!manualSignSelect}
+            className="min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold border border-indigo-500 shadow-md transition-all shrink-0"
+          >
+            <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Broadcast</span>
+          </button>
         </div>
       </div>
     </section>

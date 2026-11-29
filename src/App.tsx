@@ -6,6 +6,7 @@ import { SignCamera } from './components/SignCamera';
 import { ISLGuideModal } from './components/ISLGuideModal';
 import { LectureNotes } from './components/LectureNotes';
 import { LoginScreen } from './components/LoginScreen';
+import { MeetingRoom } from './components/MeetingRoom';
 import { speechService } from './services/speechRecognition';
 import { socketClient } from './services/socketClient';
 import { cleanStaleIndexedDBCaches } from './services/cacheCleaner';
@@ -16,7 +17,7 @@ import type {
   ISLGesture,
   User
 } from './types';
-import { Sparkles, MessageSquare, HandMetal, MessageCircle } from 'lucide-react';
+import { Sparkles, MessageSquare, HandMetal, MessageCircle, Video } from 'lucide-react';
 
 export const App: React.FC = () => {
   // Authentication session state
@@ -30,7 +31,17 @@ export const App: React.FC = () => {
   const [studentName, setStudentName] = useState(() => 
     currentUser?.role === 'student' ? currentUser.name : 'Priya'
   );
-  const [roomId, setRoomId] = useState(() => currentUser?.roomId || 'class-101');
+  const [roomId, setRoomId] = useState(() => {
+    const invitedRoom = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('room')
+      : null;
+    return invitedRoom || currentUser?.roomId || 'class-101';
+  });
+
+  // Meeting Room view state
+  const [isMeetingOpen, setIsMeetingOpen] = useState(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('meeting') === '1'
+  );
 
   // Mobile view tab: 'captions' | 'camera'
   const [mobileTab, setMobileTab] = useState<'captions' | 'camera'>('captions');
@@ -44,6 +55,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     cleanStaleIndexedDBCaches();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const params = new URLSearchParams(window.location.search);
+    const activeRoom = params.get('room') || currentUser.roomId || 'class-101';
+    socketClient.setRoom(activeRoom);
+  }, [currentUser]);
 
   // Real-time synchronization subscription
   useEffect(() => {
@@ -76,7 +94,13 @@ export const App: React.FC = () => {
     } else {
       setStudentName(user.name);
     }
-    setRoomId(user.roomId || 'class-101');
+    const activeRoom = user.roomId || new URLSearchParams(window.location.search).get('room') || 'class-101';
+    setRoomId(activeRoom);
+    socketClient.setRoom(activeRoom);
+    setCaptions([]);
+    setInterimCaption(null);
+    socketClient.send({ type: 'CLEAR_CAPTIONS', roomId: activeRoom });
+    setIsMeetingOpen(new URLSearchParams(window.location.search).get('meeting') === '1');
   };
 
   // Handle logout
@@ -84,11 +108,17 @@ export const App: React.FC = () => {
     speechService.stop();
     authService.clearUser();
     setCurrentUser(null);
+    setIsMeetingOpen(false);
+    setCaptions([]);
+    setInterimCaption(null);
   };
 
   // Broadcast new caption
   const handleNewCaption = (caption: CaptionEntry) => {
-    setCaptions((prev) => [...prev, caption]);
+    setCaptions((prev) => {
+      if (prev.some((c) => c.id === caption.id)) return prev;
+      return [...prev, caption];
+    });
     socketClient.send({
       type: 'NEW_CAPTION',
       caption,
@@ -170,7 +200,6 @@ export const App: React.FC = () => {
       {/* Top Accessible Navbar with User Profile & Logout */}
       <Navbar
         role={role}
-        setRole={setRole}
         ttsEnabled={ttsEnabled}
         setTtsEnabled={setTtsEnabled}
         onOpenGuide={() => setIsGuideOpen(true)}
@@ -178,12 +207,28 @@ export const App: React.FC = () => {
         roomId={roomId}
         currentUser={currentUser}
         onLogout={handleLogout}
+        isMeetingOpen={isMeetingOpen}
+        onToggleMeeting={() => setIsMeetingOpen(!isMeetingOpen)}
       />
 
-      {/* Main Workspace Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6 flex flex-col gap-4 sm:gap-6">
-        {/* Welcome Banner / Demo Quick-Starter */}
-        {captions.length === 0 && (
+      {/* Conditional: Live Zoom/Meet Style Meeting Room or Standard Dashboard */}
+      {isMeetingOpen ? (
+        <MeetingRoom
+          currentUser={currentUser}
+          roomId={roomId}
+          speechService={speechService}
+          captions={captions}
+          onNewCaption={handleNewCaption}
+          onClearCaptions={handleClearCaptions}
+          onOpenNotes={() => setIsNotesOpen(true)}
+          onLeaveMeeting={() => setIsMeetingOpen(false)}
+          ttsEnabled={ttsEnabled}
+          setTtsEnabled={setTtsEnabled}
+        />
+      ) : (
+        /* Main Workspace Dashboard */
+        <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6 flex flex-col gap-4 sm:gap-6">
+          {/* Welcome Banner / Live Meeting Room Quick-Starter */}
           <div className="bg-gradient-to-r from-sky-950/40 via-indigo-950/40 to-slate-900 border border-sky-800/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
             <div className="flex items-center gap-3">
               <div 
@@ -202,131 +247,146 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              id="load-demo-dialogue-btn"
-              aria-label="Load sample classroom interaction dialogue"
-              onClick={loadDemoData}
-              className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition-all shadow-md shrink-0"
-            >
-              <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Load Classroom Demo Dialogue</span>
-            </button>
+            <div className="w-full sm:w-auto flex items-center gap-2 flex-wrap">
+              {/* Start Live Meeting Room Button */}
+              <button
+                type="button"
+                id="join-meeting-room-banner-btn"
+                aria-label="Start or join real-time Zoom-style meeting room"
+                onClick={() => setIsMeetingOpen(true)}
+                className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/20 border border-emerald-400/40 shrink-0"
+              >
+                <Video className="w-4 h-4 shrink-0 animate-pulse" aria-hidden="true" />
+                <span>Enter Live Meeting Room</span>
+              </button>
+
+              {/* Load Classroom Demo Dialogue */}
+              {captions.length === 0 && (
+                <button
+                  type="button"
+                  id="load-demo-dialogue-btn"
+                  aria-label="Load sample classroom interaction dialogue"
+                  onClick={loadDemoData}
+                  className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all border border-slate-700 shrink-0"
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0 text-sky-400" aria-hidden="true" />
+                  <span>Load Demo Dialogue</span>
+                </button>
+              )}
+            </div>
           </div>
-        )}
 
-        {/* Dynamic Role Views */}
-        {role === 'teacher' ? (
-          <div className="flex flex-col gap-5 sm:gap-6">
-            {/* Teacher Audio Broadcast Control */}
-            <TeacherPanel
-              speechService={speechService}
-              onNewCaption={handleNewCaption}
-              onClearCaptions={handleClearCaptions}
-              onOpenNotes={() => setIsNotesOpen(true)}
-              captions={captions}
-              teacherName={teacherName}
-              setTeacherName={setTeacherName}
-            />
-
-            {/* Live Synchronized Caption Board (Latest on top) */}
-            <div className="flex flex-col gap-2">
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
-                Classroom Display Monitor (Latest Statement on Top)
-              </div>
-              <StudentPanel
+          {/* Dynamic Role Views */}
+          {role === 'teacher' ? (
+            <div className="flex flex-col gap-5 sm:gap-6">
+              {/* Teacher Audio Broadcast Control */}
+              <TeacherPanel
+                speechService={speechService}
+                onNewCaption={handleNewCaption}
+                onClearCaptions={handleClearCaptions}
+                onOpenNotes={() => setIsNotesOpen(true)}
                 captions={captions}
-                interimCaption={interimCaption}
+                teacherName={teacherName}
               />
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {/* Mobile Tab Selector (Visible on Mobile Screens only) */}
-            <div 
-              role="tablist" 
-              aria-label="Student Mobile Screen Views"
-              className="lg:hidden flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800"
-            >
-              <button
-                type="button"
-                role="tab"
-                id="tab-captions-btn"
-                aria-selected={mobileTab === 'captions'}
-                aria-controls="panel-captions"
-                onClick={() => setMobileTab('captions')}
-                className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg text-xs font-bold transition-all border ${
-                  mobileTab === 'captions'
-                    ? 'bg-sky-500 text-white border-sky-400 shadow-md'
-                    : 'text-slate-400 hover:text-white border-transparent'
-                }`}
-              >
-                <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                <span>Live Captions ({captions.length})</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-camera-btn"
-                aria-selected={mobileTab === 'camera'}
-                aria-controls="panel-camera"
-                onClick={() => setMobileTab('camera')}
-                className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg text-xs font-bold transition-all border ${
-                  mobileTab === 'camera'
-                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
-                    : 'text-slate-400 hover:text-white border-transparent'
-                }`}
-              >
-                <HandMetal className="w-4 h-4" aria-hidden="true" />
-                <span>ISL Sign Camera</span>
-              </button>
-            </div>
 
-            {/* Desktop Side-by-Side & Mobile Tab-Filtered Views */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-              {/* Left Column: Live Captions Feed for DHH Students */}
-              <div 
-                id="panel-captions"
-                role="tabpanel"
-                className={`lg:col-span-7 flex flex-col gap-2 ${
-                  mobileTab === 'captions' ? 'block' : 'hidden lg:flex'
-                }`}
-              >
-                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1 flex items-center justify-between">
-                  <span>Live Captions (Latest on Top)</span>
-                  <span className="text-[11px] text-sky-400 font-mono">
-                    Real-Time Synced
-                  </span>
+              {/* Live Synchronized Caption Board (Latest on top) */}
+              <div className="flex flex-col gap-2">
+                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
+                  Classroom Display Monitor (Latest Statement on Top)
                 </div>
                 <StudentPanel
                   captions={captions}
                   interimCaption={interimCaption}
                 />
               </div>
-
-              {/* Right Column: ISL Sign Language Recognition Camera */}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {/* Mobile Tab Selector (Visible on Mobile Screens only) */}
               <div 
-                id="panel-camera"
-                role="tabpanel"
-                className={`lg:col-span-5 flex flex-col gap-2 ${
-                  mobileTab === 'camera' ? 'block' : 'hidden lg:flex'
-                }`}
+                role="tablist" 
+                aria-label="Student Mobile Screen Views"
+                className="lg:hidden flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800"
               >
-                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
-                  Student Sign-to-Text & Speech
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-captions-btn"
+                  aria-selected={mobileTab === 'captions'}
+                  aria-controls="panel-captions"
+                  onClick={() => setMobileTab('captions')}
+                  className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg text-xs font-bold transition-all border ${
+                    mobileTab === 'captions'
+                      ? 'bg-sky-500 text-white border-sky-400 shadow-md'
+                      : 'text-slate-400 hover:text-white border-transparent'
+                  }`}
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  <span>Live Captions ({captions.length})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-camera-btn"
+                  aria-selected={mobileTab === 'camera'}
+                  aria-controls="panel-camera"
+                  onClick={() => setMobileTab('camera')}
+                  className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-lg text-xs font-bold transition-all border ${
+                    mobileTab === 'camera'
+                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
+                      : 'text-slate-400 hover:text-white border-transparent'
+                  }`}
+                >
+                  <HandMetal className="w-4 h-4" aria-hidden="true" />
+                  <span>ISL Sign Camera</span>
+                </button>
+              </div>
+
+              {/* Desktop Side-by-Side & Mobile Tab-Filtered Views */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+                {/* Left Column: Live Captions Feed for DHH Students */}
+                <div 
+                  id="panel-captions"
+                  role="tabpanel"
+                  className={`lg:col-span-7 flex flex-col gap-2 ${
+                    mobileTab === 'captions' ? 'block' : 'hidden lg:flex'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1 flex items-center justify-between">
+                    <span>Live Captions (Latest on Top)</span>
+                    <span className="text-[11px] text-sky-400 font-mono">
+                      Real-Time Synced
+                    </span>
+                  </div>
+                  <StudentPanel
+                    captions={captions}
+                    interimCaption={interimCaption}
+                  />
                 </div>
-                <SignCamera
-                  onNewCaption={handleNewCaption}
-                  studentName={studentName}
-                  setStudentName={setStudentName}
-                  ttsEnabled={ttsEnabled}
-                  onOpenGuide={() => setIsGuideOpen(true)}
-                />
+
+                {/* Right Column: ISL Sign Language Recognition Camera */}
+                <div 
+                  id="panel-camera"
+                  role="tabpanel"
+                  className={`lg:col-span-5 flex flex-col gap-2 ${
+                    mobileTab === 'camera' ? 'block' : 'hidden lg:flex'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
+                    Student Sign-to-Text & Speech
+                  </div>
+                  <SignCamera
+                    onNewCaption={handleNewCaption}
+                    studentName={studentName}
+                    ttsEnabled={ttsEnabled}
+                    onOpenGuide={() => setIsGuideOpen(true)}
+                  />
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      )}
 
       {/* Modals */}
       <ISLGuideModal
