@@ -1,7 +1,7 @@
 # SignVani (साइनवाणी)
 ### Indian Sign Language (ISL) & Speech-to-Text Classroom Accessibility Platform
 
-SignVani is an inclusive accessibility platform for modern educational classrooms. It bridges communication barriers between hearing educators and deaf or hard-of-hearing (DHH) students through low-latency **Speech-to-Text** captioning, real-time **Indian Sign Language (ISL) gesture recognition**, and **Sign-to-Speech vocalization**.
+SignVani is an inclusive accessibility platform for modern educational classrooms. It supports **Speech-to-Text** captioning, classroom communication, and an experimental, limited static-sign suggestion feature.
 
 ---
 
@@ -13,10 +13,11 @@ SignVani is an inclusive accessibility platform for modern educational classroom
 - **Live Interim Preview**: Real-time ticker showing words as they are being spoken.
 - **Transcript Export**: Download full timestamped classroom transcripts in `.txt` format.
 
-### 2. 🤟 Student Sign Language Camera (Sign-to-Text & Sign-to-Speech)
-- **Computer Vision with MediaPipe**: Real-time 21-point hand landmark tracking running directly in the browser via WebAssembly/GPU acceleration.
-- **Indian Sign Language (ISL) Dictionary**:
-  - **Classroom Gestures**:
+### 2. 🤟 Student Sign Language Camera
+- **Computer Vision with MediaPipe**: 21-point hand landmark tracking runs in the browser via WebAssembly/GPU acceleration.
+- **Conservative static-sign suggestions**: The geometric matcher suggests only a limited set of static hand shapes. Students must confirm a suggestion before it is sent as a caption or spoken aloud. It is not a trained ISL translation model and does not infer motion-based signs, grammar, facial expression, or context.
+- **Indian Sign Language (ISL) Reference**:
+  - **Classroom Gestures** (reference/manual selection; not automatically recognized):
     - *Namaste / Greeting* (Two-handed prayer gesture at chest)
     - *I Have a Question* (Raised hand with pointing index or open palm)
     - *Yes / Understood* (Thumbs up)
@@ -25,9 +26,8 @@ SignVani is an inclusive accessibility platform for modern educational classroom
     - *Please Repeat* (Circular gesture / rolling motion)
     - *Thank You* (Flat hand moving forward from chin/mouth)
     - *Slow Down* (Both hands palms facing down)
-  - **ISL Numbers**: 1, 2 (V-sign), 3, 5 (Open hand)
-  - **Fingerspelling**: Letters A, B, C, L, and more.
-- **Sign-to-Speech (TTS)**: Vocalizes student's signed questions into the classroom using the browser's SpeechSynthesis engine so teachers and hearing peers hear them aloud.
+  - **Static shape suggestions**: A limited subset of number/letter shapes and a two-hand greeting.
+- **Sign-to-Speech (TTS)**: Vocalizes a sign only after the student confirms it or selects it manually.
 - **Interactive ISL Guide**: Built-in modal chart showing visual gestures and instructions.
 
 ### 3. ♿ WCAG AAA Accessibility Standards
@@ -49,6 +49,7 @@ SignVani is an inclusive accessibility platform for modern educational classroom
 ### 5. 📡 Real-Time Multi-Device Classroom Sync
 - **WebSocket Server**: Synchronizes teacher and student screens instantly across room codes (`class-101`).
 - **Local Multi-Tab Demo**: Includes `BroadcastChannel` fallback for zero-configuration testing across multiple tabs on the same computer.
+- **Meeting media**: WebRTC sends camera and microphone tracks peer-to-peer; WebSocket carries signaling messages.
 
 ---
 
@@ -139,11 +140,7 @@ The server will start at [http://localhost:5000](http://localhost:5000) with the
 2. Open [http://localhost:3000](http://localhost:3000) in **Tab 2** (or on another device on your network):
    - Set the role to **Student (ISL & Captions)**.
    - Click **"Enable Sign Camera"**.
-   - Show your hand to the camera and perform an ISL gesture:
-     - **Namaste**: Join both hands together in front of the camera with fingers pointing up.
-     - **Question**: Raise one hand high with your index finger pointing up.
-     - **Yes**: Show a Thumbs-Up.
-   - The camera will detect the sign, draw the tracking skeleton on the canvas, speak the sign aloud using Text-to-Speech, and post the caption to the teacher's monitor!
+   - Show your hand to the camera. Any static-shape suggestion must be confirmed before it is shared; use the sign selector for other phrases. Camera pose detection is experimental and is not a substitute for a validated ISL translator.
 
 3. Click **"Lecture Notes"** in the top navigation bar to generate an AI study summary with glossary and quiz questions from the lecture!
 
@@ -156,15 +153,21 @@ The server will start at [http://localhost:5000](http://localhost:5000) with the
    ```bash
    npm run build
    ```
-2. Deploy the `dist/` folder or push to GitHub and import into Vercel with framework preset `Vite`.
+2. Deploy the `dist/` folder or push to the GitHub branch connected to Vercel. Vercel rebuilds the frontend when that branch receives a push.
+
+### Required real-time backend for meetings
+
+Vercel hosts the frontend and serverless HTTP API, but this project's persistent WebSocket signaling server must be hosted separately. Deploy `server/server.ts` to a WebSocket-capable Node host (for example Render, Fly.io, or AWS), then set `VITE_WS_URL` in the frontend's Vercel project to that backend's secure WebSocket origin (for example `wss://your-signvani-backend.example.com`) and redeploy. Without this backend, multi-device captions and meeting signaling will show as disconnected; `BroadcastChannel` only supports tabs on the same browser.
+
+The app uses a public STUN server by default. Some networks require a TURN relay. If so, configure `VITE_ICE_SERVERS` with valid ICE server JSON and short-lived TURN credentials. `VITE_` values are shipped to browsers; never put long-lived secrets in them.
 
 ### Backend (Render / Fly.io / AWS ECS)
-1. Build and run with Node:
+1. Run the WebSocket server with Node:
    ```bash
-   npm run build
-   node dist/server/server.js   # Or run tsx server/server.ts
+   npm install
+   npm run server
    ```
-2. Containerize using Docker:
+2. Set `PORT` as required by the host. Containerize using Docker if needed:
    ```dockerfile
    FROM node:20-alpine
    WORKDIR /app
@@ -179,5 +182,5 @@ The server will start at [http://localhost:5000](http://localhost:5000) with the
 ---
 
 ## 🔒 Privacy & Compliance
-- **Student Privacy (FERPA / GDPR)**: Webcam video frames are processed entirely **on-device** using MediaPipe WebAssembly. Raw video frames are never transmitted or stored on remote servers.
+- **Student Privacy**: MediaPipe hand/pose landmarks are processed in the browser. Meeting camera and microphone tracks are transmitted peer-to-peer to meeting participants; a configured TURN relay may relay encrypted WebRTC media. The application does not store raw video.
 - **Accessible Design (WCAG 2.1 AAA)**: Features high-contrast modes, dynamic font scaling up to 32px+, keyboard navigability, and clear visual-tactile cues.

@@ -19,7 +19,8 @@ import {
   Clock, 
   Radio,
   FileDown,
-  AlertCircle
+  AlertCircle,
+  X
 } from 'lucide-react';
 import type { CaptionEntry, User } from '../types';
 import { ClassroomSpeechService } from '../services/speechRecognition';
@@ -28,11 +29,33 @@ import {
   ISL_CLASSROOM_DICTIONARY 
 } from '../services/islRecognition';
 import type { HandLandmarks, PoseLandmarks } from '../services/islRecognition';
+import type { RecognizedSignResult } from '../types';
 import { ttsService } from '../services/ttsService';
 import { socketClient } from '../services/socketClient';
 import type { SocketMessage } from '../services/socketClient';
 
 type WebRtcSignal = Extract<SocketMessage, { type: 'WEBRTC_SIGNAL' }>;
+
+function isIceServer(value: unknown): value is RTCIceServer {
+  if (!value || typeof value !== 'object') return false;
+  const server = value as { urls?: unknown; username?: unknown; credential?: unknown };
+  const validUrls = typeof server.urls === 'string' ||
+    (Array.isArray(server.urls) && server.urls.every((url) => typeof url === 'string'));
+  return validUrls &&
+    (server.username === undefined || typeof server.username === 'string') &&
+    (server.credential === undefined || typeof server.credential === 'string');
+}
+
+function getIceServers(): RTCIceServer[] {
+  const configured = import.meta.env.VITE_ICE_SERVERS?.trim();
+  if (!configured) return [{ urls: 'stun:stun.l.google.com:19302' }];
+
+  const parsed: unknown = JSON.parse(configured);
+  if (!Array.isArray(parsed) || !parsed.every(isIceServer)) {
+    throw new Error('VITE_ICE_SERVERS must be a JSON array of valid WebRTC ICE server objects.');
+  }
+  return parsed;
+}
 
 interface MeetingRoomProps {
   currentUser: User;
@@ -73,8 +96,10 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   // Live previews
   const [interimSpeech, setInterimSpeech] = useState('');
   const [latestRecognizedSign, setLatestRecognizedSign] = useState<string | null>(null);
+  const [pendingSign, setPendingSign] = useState<RecognizedSignResult | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [signalingConnected, setSignalingConnected] = useState(socketClient.getConnectionStatus());
   const [remotePeerStatus, setRemotePeerStatus] = useState<{
     name: string;
     role: 'teacher' | 'student';
@@ -88,6 +113,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localCanvasRef = useRef<HTMLCanvasElement>(null);
   const localMediaStreamRef = useRef<MediaStream>(new MediaStream());
+  const isStartingCameraRef = useRef(false);
+  const isStartingMicRef = useRef(false);
   const peerConnectionsRef = useRef(new Map<string, RTCPeerConnection>());
   const peerSignalHandlersRef = useRef(new Map<string, (message: WebRtcSignal) => Promise<void>>());
   const classifierRef = useRef<ISLClassifier>(new ISLClassifier());
@@ -117,9 +144,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     const existing = peerConnectionsRef.current.get(participant.id);
     if (existing) return existing;
 
-    const peer = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
+    let peer: RTCPeerConnection;
+    try {
+      peer = new RTCPeerConnection({ iceServers: getIceServers() });
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'WebRTC could not initialize. Check the ICE server configuration.');
+      return null;
+    }
     peerConnectionsRef.current.set(participant.id, peer);
 
     localMediaStreamRef.current.getTracks().forEach((track) => {
@@ -129,6 +160,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     let makingOffer = false;
     let ignoreOffer = false;
     let settingRemoteAnswer = false;
+    const pendingCandidates: RTCIceCandidateInit[] = [];
     const polite = currentUser.id > participant.id;
     const sendSignal = (payload: { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) => {
       socketClient.send({
@@ -182,8 +214,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           if (ignoreOffer) return;
 
           settingRemoteAnswer = message.description.type === 'answer';
+          if (offerCollision && polite) {
+            await peer.setLocalDescription({ type: 'rollback' });
+          }
           await peer.setRemoteDescription(message.description);
           settingRemoteAnswer = false;
+          while (pendingCandidates.length > 0) {
+            const candidate = pendingCandidates.shift();
+            if (candidate) await peer.addIceCandidate(candidate);
+          }
           if (message.description.type === 'offer') {
             await peer.setLocalDescription();
             if (peer.localDescription) {
@@ -191,7 +230,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             }
           }
         } else if (message.candidate && !ignoreOffer) {
-          await peer.addIceCandidate(message.candidate);
+          if (peer.remoteDescription) {
+            await peer.addIceCandidate(message.candidate);
+          } else {
+            pendingCandidates.push(message.candidate);
+          }
         }
       } catch (error) {
         setMediaError(error instanceof Error ? error.message : 'Could not establish meeting media.');
@@ -201,6 +244,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     peerSignalHandlersRef.current.set(participant.id, receiveSignal);
     return peer;
   }, [currentUser.id]);
+
+  useEffect(() => socketClient.onConnectionStatus(setSignalingConnected), []);
 
   useEffect(() => {
     if (remoteVideoRef.current) {
@@ -292,17 +337,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   useEffect(() => {
     if (currentUser.role !== 'teacher') return;
 
-    speechService.onStateChange((active) => {
-      setIsMicOn(active);
-      socketClient.send({
-        type: 'PARTICIPANT_UPDATE',
-        role: 'teacher',
-        name: currentUser.name,
-        isMicOn: active,
-        isCamOn,
-      });
-    });
-
     speechService.onTranscript((text, isFinal, confidence) => {
       if (!isFinal) {
         setInterimSpeech(text);
@@ -320,7 +354,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         onNewCaption(newEntry);
       }
     });
-  }, [currentUser, isCamOn, speechService, onNewCaption]);
+  }, [currentUser, speechService, onNewCaption]);
 
   // 4. Lazy-load MediaPipe Vision Models for Student ISL Recognition
   const initLandmarker = async (): Promise<boolean> => {
@@ -489,27 +523,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
           drawSkeleton(ctx, detectedHands, detectedPose, canvas.width, canvas.height);
 
-          if (detectedHands.length > 0) {
-            const signResult = classifierRef.current.evaluate(detectedHands, detectedPose);
-            if (signResult) {
-              setLatestRecognizedSign(`${signResult.gesture.name} (${signResult.gesture.hindiMeaning})`);
-              setTimeout(() => setLatestRecognizedSign(null), 4000);
-
-              if (ttsEnabled) {
-                ttsService.speak(`${currentUser.name} signed: ${signResult.gesture.englishMeaning}`);
-              }
-
-              const newCaption: CaptionEntry = {
-                id: `meet-isl-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-                sender: `${currentUser.name} (ISL)`,
-                role: 'student',
-                type: 'sign',
-                text: `${signResult.gesture.englishMeaning} (${signResult.gesture.hindiMeaning})`,
-                timestamp: Date.now(),
-                confidence: signResult.confidence,
-              };
-              onNewCaption(newCaption);
-            }
+          const signResult = classifierRef.current.evaluate(detectedHands, detectedPose);
+          if (signResult) {
+            setPendingSign((current) => current || signResult);
           }
         }
       }
@@ -518,13 +534,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
 
     animFrameId.current = requestAnimationFrame(runLoop);
-  }, [currentUser, drawSkeleton, onNewCaption, ttsEnabled]);
+  }, [currentUser, drawSkeleton]);
 
   const addTrackToPeers = (track: MediaStreamTrack) => {
     peerConnectionsRef.current.forEach((peer) => {
-      const sender = peer.getSenders().find((item) => item.track?.kind === track.kind || !item.track);
-      if (sender) {
-        void sender.replaceTrack(track).catch((error: unknown) => {
+      const transceiver = peer.getTransceivers().find((item) => item.receiver.track.kind === track.kind);
+      if (transceiver) {
+        void transceiver.sender.replaceTrack(track).catch((error: unknown) => {
           setMediaError(error instanceof Error ? error.message : 'Could not attach a media track.');
         });
       } else {
@@ -535,12 +551,17 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   // Start Camera
   const startCamera = async () => {
+    if (isStartingCameraRef.current) return;
+    isStartingCameraRef.current = true;
     setMediaError(null);
-    if (currentUser.role === 'student') {
-      await initLandmarker();
-    }
-
+    let videoTrack: MediaStreamTrack | undefined;
     try {
+      if (currentUser.role === 'student') {
+        const modelReady = await initLandmarker();
+        if (!modelReady) {
+          setMediaError('Gesture model unavailable. Camera video can still be shared, but automatic sign suggestions are disabled; use the sign selector.');
+        }
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera access requires HTTPS or localhost in a supported browser.');
       }
@@ -549,7 +570,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         audio: false,
       });
 
-      const videoTrack = stream.getVideoTracks()[0];
+      videoTrack = stream.getVideoTracks()[0];
       if (!videoTrack) throw new Error('No camera track was returned by the browser.');
       localMediaStreamRef.current.addTrack(videoTrack);
       addTrackToPeers(videoTrack);
@@ -559,8 +580,22 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       }
       setIsCamOn(true);
     } catch (error) {
+      if (videoTrack) {
+        videoTrack.stop();
+        localMediaStreamRef.current.removeTrack(videoTrack);
+        peerConnectionsRef.current.forEach((peer) => {
+          const sender = peer.getSenders().find((item) => item.track === videoTrack);
+          if (sender) {
+            void sender.replaceTrack(null).catch((replaceError: unknown) => {
+              setMediaError(replaceError instanceof Error ? replaceError.message : 'Could not stop the camera track.');
+            });
+          }
+        });
+      }
       setIsCamOn(false);
       setMediaError(error instanceof Error ? error.message : 'Camera access failed. Check browser permissions.');
+    } finally {
+      isStartingCameraRef.current = false;
     }
   };
 
@@ -570,9 +605,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       track.stop();
       localMediaStreamRef.current.removeTrack(track);
       peerConnectionsRef.current.forEach((peer) => {
-        const sender = peer.getSenders().find((item) => item.track === track);
-        if (sender) {
-          void sender.replaceTrack(null).catch((error: unknown) => {
+        const transceiver = peer.getTransceivers().find((item) => item.receiver.track.kind === track.kind);
+        if (transceiver) {
+          void transceiver.sender.replaceTrack(null).catch((error: unknown) => {
             setMediaError(error instanceof Error ? error.message : 'Could not stop the camera track.');
           });
         }
@@ -587,15 +622,16 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, []);
 
   const toggleMic = async () => {
+    if (isStartingMicRef.current) return;
     setMediaError(null);
     if (isMicOn) {
       localMediaStreamRef.current.getAudioTracks().forEach((track) => {
         track.stop();
         localMediaStreamRef.current.removeTrack(track);
         peerConnectionsRef.current.forEach((peer) => {
-          const sender = peer.getSenders().find((item) => item.track === track);
-          if (sender) {
-            void sender.replaceTrack(null).catch((error: unknown) => {
+          const transceiver = peer.getTransceivers().find((item) => item.receiver.track.kind === track.kind);
+          if (transceiver) {
+            void transceiver.sender.replaceTrack(null).catch((error: unknown) => {
               setMediaError(error instanceof Error ? error.message : 'Could not stop the microphone track.');
             });
           }
@@ -606,6 +642,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       return;
     }
 
+    isStartingMicRef.current = true;
+    let audioTrack: MediaStreamTrack | undefined;
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Microphone access requires HTTPS or localhost in a supported browser.');
@@ -614,19 +652,36 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         audio: { echoCancellation: true, noiseSuppression: true },
         video: false,
       });
-      const audioTrack = stream.getAudioTracks()[0];
+      audioTrack = stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('No microphone track was returned by the browser.');
       localMediaStreamRef.current.addTrack(audioTrack);
       addTrackToPeers(audioTrack);
       setIsMicOn(true);
       if (currentUser.role === 'teacher') {
-        speechService.start();
-        if (!speechService.isSupported()) {
-          setMediaError('Meeting audio is connected, but speech captions are not supported in this browser.');
+        const captionsStarted = speechService.start();
+        if (!captionsStarted && !speechService.getStatus()) {
+          setMediaError(speechService.isSupported()
+            ? 'Meeting microphone is connected, but speech captioning could not start.'
+            : 'Meeting microphone is connected, but speech captions are not supported in this browser.');
         }
       }
     } catch (error) {
+      if (audioTrack) {
+        audioTrack.stop();
+        localMediaStreamRef.current.removeTrack(audioTrack);
+        peerConnectionsRef.current.forEach((peer) => {
+          const sender = peer.getSenders().find((item) => item.track === audioTrack);
+          if (sender) {
+            void sender.replaceTrack(null).catch((replaceError: unknown) => {
+              setMediaError(replaceError instanceof Error ? replaceError.message : 'Could not stop the microphone track.');
+            });
+          }
+        });
+      }
+      setIsMicOn(false);
       setMediaError(error instanceof Error ? error.message : 'Microphone access failed. Check browser permissions.');
+    } finally {
+      isStartingMicRef.current = false;
     }
   };
 
@@ -655,7 +710,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [currentUser.role, speechService, stopCamera]);
 
   // Quick Sign Broadcast
-  const sendManualSign = (gestureKey: string) => {
+  const sendManualSign = (gestureKey: string, confidence = 1.0) => {
     const gesture = ISL_CLASSROOM_DICTIONARY[gestureKey];
     if (!gesture) return;
 
@@ -673,7 +728,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       type: 'sign',
       text: `${gesture.englishMeaning} (${gesture.hindiMeaning})`,
       timestamp: Date.now(),
-      confidence: 1.0,
+      confidence,
     };
     onNewCaption(newCaption);
   };
@@ -782,6 +837,30 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           >
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
             <span>{mediaError}</span>
+          </div>
+        )}
+        {!signalingConnected && (
+          <div
+            role="alert"
+            className="lg:col-span-12 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+          >
+            Realtime meeting server is disconnected. Remote audio/video requires the WebSocket backend to be running; configure VITE_WS_URL for the deployed site.
+          </div>
+        )}
+        {pendingSign && currentUser.role === 'student' && (
+          <div role="status" className="lg:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+            <span>Possible static sign: <strong>{pendingSign.gesture.name}</strong>. Confirm only if this matches your intended sign.</span>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => {
+                sendManualSign(pendingSign.gesture.id, pendingSign.confidence);
+                setPendingSign(null);
+              }} className="min-h-[40px] flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
+                <Check className="h-4 w-4" aria-hidden="true" /> Confirm and send
+              </button>
+              <button type="button" onClick={() => setPendingSign(null)} className="min-h-[40px] flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700">
+                <X className="h-4 w-4" aria-hidden="true" /> Dismiss
+              </button>
+            </div>
           </div>
         )}
         {/* Left / Center Video Stage (Col 7-8) */}
@@ -1105,7 +1184,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                       {entry.type === 'speech' ? 'Spoken Voice' : 'ISL Sign Gesture'}
                     </span>
                     {entry.confidence && (
-                      <span>{(entry.confidence * 100).toFixed(0)}% accuracy</span>
+                      <span>{(entry.confidence * 100).toFixed(0)}% frame consistency</span>
                     )}
                   </div>
                 </div>

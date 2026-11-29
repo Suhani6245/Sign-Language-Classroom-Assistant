@@ -10,20 +10,18 @@ interface LoginBody {
 }
 
 // Demo credentials (same as ORM-seeded defaults)
-const DEMO_USERS: Record<string, { id: string; name: string; role: 'teacher' | 'student'; passwordHash: string; qrToken: string }> = {
+const DEMO_USERS: Record<string, { id: string; name: string; role: 'teacher' | 'student'; passwordHash: string }> = {
   'sharma@signvani.edu': {
     id: 'usr-teacher-01',
     name: 'Prof. Sharma',
     role: 'teacher',
     passwordHash: 'teacher123',
-    qrToken: 'sv_qrm_teacher_sharma_01',
   },
   'priya@signvani.edu': {
     id: 'usr-student-01',
     name: 'Priya',
     role: 'student',
     passwordHash: 'student123',
-    qrToken: 'sv_qrm_student_priya_01',
   },
 };
 
@@ -52,7 +50,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         email: normalizedEmail,
         role: demo.role,
         roomId: roomId.trim() || 'class-101',
-        qrToken: demo.qrToken,
       },
       token: sessionToken,
       ormStatus: 'VERCEL_DEMO',

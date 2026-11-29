@@ -27,6 +27,7 @@ export class ClassroomSocketClient {
   private isConnected = false;
   private reconnectTimeout: any = null;
   private pendingMessages: SocketMessage[] = [];
+  private connectionCallbacks: ((connected: boolean) => void)[] = [];
 
   constructor(roomId = 'class-101') {
     this.roomId = roomId;
@@ -49,10 +50,11 @@ export class ClassroomSocketClient {
 
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const host = window.location.port === '3000' 
-        ? `${window.location.hostname}:5000` 
+      const host = window.location.port === '3000'
+        ? `${window.location.hostname}:5000`
         : window.location.host;
-      const wsUrl = `${protocol}//${host}/ws/${encodeURIComponent(this.roomId)}`;
+      const baseUrl = (import.meta.env.VITE_WS_URL?.trim() || `${protocol}//${host}`).replace(/\/+$/, '');
+      const wsUrl = `${baseUrl}/ws/${encodeURIComponent(this.roomId)}`;
 
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
@@ -60,6 +62,7 @@ export class ClassroomSocketClient {
       ws.onopen = () => {
         if (this.ws !== ws) return;
         this.isConnected = true;
+        this.notifyConnectionStatus();
         for (const message of this.pendingMessages.splice(0)) {
           ws.send(JSON.stringify(message));
         }
@@ -77,15 +80,18 @@ export class ClassroomSocketClient {
       ws.onclose = () => {
         if (this.ws !== ws) return;
         this.isConnected = false;
+        this.notifyConnectionStatus();
         this.reconnectTimeout = setTimeout(() => this.connectWebSocket(), 3000);
       };
 
       ws.onerror = () => {
         if (this.ws !== ws) return;
         this.isConnected = false;
+        this.notifyConnectionStatus();
       };
     } catch {
       this.isConnected = false;
+      this.notifyConnectionStatus();
     }
   }
 
@@ -96,10 +102,10 @@ export class ClassroomSocketClient {
       try {
         this.ws.send(JSON.stringify(msg));
       } catch {
-        this.pendingMessages.push(msg);
+        if (msg.type !== 'WEBRTC_SIGNAL') this.pendingMessages.push(msg);
       }
     } else {
-      this.pendingMessages.push(msg);
+      if (msg.type !== 'WEBRTC_SIGNAL') this.pendingMessages.push(msg);
     }
   }
 
@@ -114,6 +120,18 @@ export class ClassroomSocketClient {
     for (const cb of this.onMessageCallbacks) {
       cb(msg);
     }
+  }
+
+  private notifyConnectionStatus(): void {
+    for (const callback of this.connectionCallbacks) callback(this.isConnected);
+  }
+
+  public onConnectionStatus(callback: (connected: boolean) => void): () => void {
+    this.connectionCallbacks.push(callback);
+    callback(this.isConnected);
+    return () => {
+      this.connectionCallbacks = this.connectionCallbacks.filter((item) => item !== callback);
+    };
   }
 
   public setRoom(roomId: string): void {

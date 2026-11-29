@@ -208,15 +208,13 @@ export function isThumbExtended(hand: HandLandmarks): boolean {
 }
 
 /**
- * High-accuracy Indian Sign Language (ISL) Classifier with strict temporal smoothing
- * Completely eliminates hallucinations and false-positive triggers
+ * Conservative static hand-shape matcher. This is not a full ISL translation model.
  */
 export class ISLClassifier {
   private historyBuffer: string[] = [];
   private readonly bufferSize = 6;
-  private readonly minConsistentFrames = 3;
+  private readonly minConsistentFrames = 5;
   private lastTriggeredSign: string | null = null;
-  private lastTriggerTime = 0;
   private neutralFrameCount = 0;
 
   public evaluate(hands: HandLandmarks[], pose?: PoseLandmarks | null): RecognizedSignResult | null {
@@ -224,9 +222,17 @@ export class ISLClassifier {
       this.historyBuffer = [];
       this.neutralFrameCount++;
       if (this.neutralFrameCount >= 3) {
-        this.lastTriggeredSign = null; // Re-arm trigger when hands leave frame
+        this.lastTriggeredSign = null;
       }
       return null;
+    }
+
+    if (hands.some((hand) =>
+      hand.length < 21 || hand.some((point) =>
+        !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)
+      )
+    )) {
+      return this.recordFrame(null);
     }
 
     // Verify palm size to filter out noise or hands too far away
@@ -238,24 +244,16 @@ export class ISLClassifier {
     }
 
     // Extract key upper-body landmarks if body pose is tracked
-    let shouldersMidY: number | null = null;
     let noseY: number | null = null;
 
     if (pose && pose.length >= 13) {
-      const leftShoulder = pose[11];
-      const rightShoulder = pose[12];
       const nose = pose[0];
-      if (leftShoulder && rightShoulder) {
-        shouldersMidY = (leftShoulder.y + rightShoulder.y) / 2;
-      }
       if (nose) {
         noseY = nose.y;
       }
     }
 
     let detectedKey: string | null = null;
-    let confidence = 0.85;
-
     // --- TWO-HANDED ISL GESTURES ---
     if (hands.length >= 2) {
       const hand1 = hands[0];
@@ -271,11 +269,6 @@ export class ISLClassifier {
       const tipsDist = (getDistance(indexTip1, indexTip2) + getDistance(middleTip1, middleTip2)) / 2;
       const wristDist = getDistance(wrist1, wrist2);
 
-      const h1IndexUp = isFingerExtended(hand1, 8, 5);
-      const h1MiddleUp = isFingerExtended(hand1, 12, 9);
-      const h2IndexUp = isFingerExtended(hand2, 8, 5);
-      const h2MiddleUp = isFingerExtended(hand2, 12, 9);
-
       // 1. ISL NAMASTE (Palms together in prayer, fingers pointing vertically up, hands touching/close)
       const bothFingersUpward = (wrist1.y - indexTip1.y > 0.05) && (wrist2.y - indexTip2.y > 0.05);
       const handsJoined = tipsDist < 0.22 && wristDist < 0.32;
@@ -284,32 +277,6 @@ export class ISLClassifier {
 
       if (bothFingersUpward && handsJoined && handsLevel && notAboveHead) {
         detectedKey = 'NAMASTE';
-        confidence = Math.min(0.98, Math.max(0.85, 1 - tipsDist * 1.5));
-      }
-      // 2. ISL HELP (One flat palm facing up/horizontal, other hand formed as a fist on top)
-      else if (tipsDist < 0.20 && Math.abs(wrist1.y - wrist2.y) < 0.20) {
-        const count1 = (h1IndexUp ? 1 : 0) + (h1MiddleUp ? 1 : 0);
-        const count2 = (h2IndexUp ? 1 : 0) + (h2MiddleUp ? 1 : 0);
-
-        const hand1Open = count1 >= 1;
-        const hand2Closed = count2 === 0;
-        const hand2Open = count2 >= 1;
-        const hand1Closed = count1 === 0;
-
-        if ((hand1Open && hand2Closed) || (hand2Open && hand1Closed)) {
-          detectedKey = 'HELP';
-          confidence = 0.90;
-        }
-      }
-      // 3. ISL SLOW DOWN (Both hands open, palms held flat facing downwards, spaced horizontally)
-      else if (
-        wristDist > 0.16 && wristDist < 0.55 &&
-        Math.abs(wrist1.y - wrist2.y) < 0.14 &&
-        indexTip1.y >= wrist1.y - 0.06 &&
-        indexTip2.y >= wrist2.y - 0.06
-      ) {
-        detectedKey = 'SLOW_DOWN';
-        confidence = 0.88;
       }
     }
 
@@ -331,32 +298,15 @@ export class ISLClassifier {
 
       const extendedCount = (indexUp ? 1 : 0) + (middleUp ? 1 : 0) + (ringUp ? 1 : 0) + (pinkyUp ? 1 : 0);
 
-      // 1. ISL QUESTION (Raised Hand: hand held up high with index pointing up or open palm)
-      const isRaisedHigh = shouldersMidY !== null
-        ? (wrist.y < shouldersMidY - 0.05 || (noseY !== null && indexTip.y < noseY + 0.05))
-        : (wrist.y < 0.42 || indexTip.y < 0.30);
-
-      const isVertical = wrist.y - indexTip.y > 0.10;
-
+      // Static hand-shape matches only. Motion-based signs are not inferred from a single frame.
       if (
-        isRaisedHigh &&
-        isVertical &&
-        (extendedCount >= 3 || indexUp)
-      ) {
-        detectedKey = 'QUESTION';
-        confidence = 0.94;
-      }
-      // 2. ISL YES (Thumbs Up: thumb pointing vertically up, other fingers curled)
-      else if (
         thumbUp &&
         extendedCount <= 1 &&
         thumbTip.y < thumbMcp.y - 0.04 &&
         wrist.y - thumbTip.y > 0.08
       ) {
         detectedKey = 'YES';
-        confidence = 0.94;
       }
-      // 3. ISL LETTER L (Thumb and Index extended at ~90 deg angle, others curled)
       else if (
         thumbUp &&
         indexUp &&
@@ -365,9 +315,7 @@ export class ISLClassifier {
         Math.abs(thumbTip.y - indexTip.y) > 0.04
       ) {
         detectedKey = 'ALPHABET_L';
-        confidence = 0.90;
       }
-      // 4. ISL NUMBER 1 (Only index extended straight up, thumb tucked, other 3 curled)
       else if (
         indexUp &&
         extendedCount === 1 &&
@@ -375,9 +323,7 @@ export class ISLClassifier {
         wrist.y - indexTip.y > 0.10
       ) {
         detectedKey = 'NUMBER_1';
-        confidence = 0.90;
       }
-      // 5. ISL NUMBER 2 (Index & Middle extended in V shape, ring & pinky curled, thumb tucked)
       else if (
         indexUp &&
         middleUp &&
@@ -387,9 +333,7 @@ export class ISLClassifier {
         wrist.y - indexTip.y > 0.08
       ) {
         detectedKey = 'NUMBER_2';
-        confidence = 0.92;
       }
-      // 6. ISL NUMBER 3 (Index, Middle, Ring extended up, pinky curled, thumb tucked)
       else if (
         indexUp &&
         middleUp &&
@@ -399,28 +343,14 @@ export class ISLClassifier {
         wrist.y - indexTip.y > 0.08
       ) {
         detectedKey = 'NUMBER_3';
-        confidence = 0.90;
       }
-      // 7. ISL NUMBER 5 (All 5 extended open, mid-frame position)
       else if (
         extendedCount === 4 &&
         thumbUp &&
         getDistance(indexTip, pinkyTip) > 0.10
       ) {
-        // Distinguish Thank You if placed near chin/mouth height
-        const isChinLevel = noseY !== null
-          ? Math.abs(wrist.y - noseY) < 0.20 || indexTip.y < noseY + 0.08
-          : (wrist.y < 0.44 && indexTip.y < 0.30);
-
-        if (isChinLevel && wrist.y > 0.28) {
-          detectedKey = 'THANK_YOU';
-          confidence = 0.88;
-        } else if (!isRaisedHigh) {
-          detectedKey = 'NUMBER_5';
-          confidence = 0.90;
-        }
+        detectedKey = 'NUMBER_5';
       }
-      // 8. ISL LETTER B (4 fingers straight up close together, thumb tucked)
       else if (
         extendedCount === 4 &&
         !thumbUp &&
@@ -428,14 +358,13 @@ export class ISLClassifier {
         wrist.y - indexTip.y > 0.10
       ) {
         detectedKey = 'ALPHABET_B';
-        confidence = 0.88;
       }
     }
 
-    return this.recordFrame(detectedKey, confidence, hands.length);
+    return this.recordFrame(detectedKey, hands.length);
   }
 
-  private recordFrame(detectedKey: string | null, confidence = 0.85, handsCount = 1): RecognizedSignResult | null {
+  private recordFrame(detectedKey: string | null, handsCount = 1): RecognizedSignResult | null {
     if (!detectedKey) {
       this.historyBuffer.push('NONE');
       if (this.historyBuffer.length > this.bufferSize) {
@@ -469,23 +398,26 @@ export class ISLClassifier {
     const dominantCount = counts[dominantKey];
 
     // Require consistent frames
-    if (dominantCount >= this.minConsistentFrames) {
+    const consistency = dominantCount / this.historyBuffer.length;
+    if (
+      dominantCount >= this.minConsistentFrames &&
+      this.historyBuffer[this.historyBuffer.length - 1] === dominantKey
+    ) {
       const gesture = ISL_CLASSROOM_DICTIONARY[dominantKey];
       if (!gesture) return null;
+      if (consistency < gesture.confidenceThreshold) return null;
 
       const now = Date.now();
 
-      // Prevent duplicate triggers while holding the same gesture continuously or firing too rapidly
-      if (dominantKey === this.lastTriggeredSign || (now - this.lastTriggerTime < 1000)) {
+      if (dominantKey === this.lastTriggeredSign) {
         return null;
       }
 
       this.lastTriggeredSign = dominantKey;
-      this.lastTriggerTime = now;
 
       return {
         gesture,
-        confidence,
+        confidence: consistency,
         timestamp: now,
         handsDetected: handsCount,
       };
@@ -496,7 +428,6 @@ export class ISLClassifier {
 
   public resetCooldown(): void {
     this.lastTriggeredSign = null;
-    this.lastTriggerTime = 0;
     this.neutralFrameCount = 0;
     this.historyBuffer = [];
   }

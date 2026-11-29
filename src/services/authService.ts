@@ -155,8 +155,6 @@ export const authService = {
         roomId: data.user.roomId,
         loggedInAt: Date.now(),
       };
-      (user as any).qrToken = data.user.qrToken;
-
       this.saveUser(user, data.token);
       return { success: true, user, token: data.token, ormStatus: 'SQLITE_ORM' };
     } catch {
@@ -174,7 +172,6 @@ export const authService = {
         roomId: cleanRoomId,
         loggedInAt: Date.now(),
       };
-      (user as any).qrToken = `sv_qrm_${Date.now()}`;
       this.saveUser(user);
       return { success: true, user, ormStatus: 'CLIENT_ORM' };
     }
@@ -215,8 +212,6 @@ export const authService = {
         roomId: data.user.roomId,
         loggedInAt: Date.now(),
       };
-      (user as any).qrToken = data.user.qrToken;
-
       this.saveUser(user, data.token);
       return { success: true, user, token: data.token, ormStatus: 'SQLITE_ORM' };
     } catch {
@@ -240,70 +235,6 @@ export const authService = {
   },
 
   /**
-   * Authenticates via QR Code Classroom Pass (QRM)
-   */
-  async qrLogin(qrDataOrToken: string, roomId = 'class-101'): Promise<AuthResponse> {
-    let token = qrDataOrToken.trim();
-
-    // Check if JSON payload was scanned/pasted
-    try {
-      if (token.startsWith('{') && token.endsWith('}')) {
-        const parsed = JSON.parse(token);
-        if (parsed.qrToken) {
-          token = parsed.qrToken;
-        } else if (parsed.email && parsed.role) {
-          const user: User = {
-            id: parsed.id || `usr-${Date.now()}`,
-            name: parsed.name || 'Classroom User',
-            email: parsed.email,
-            role: parsed.role,
-            roomId: roomId.trim() || parsed.roomId || 'class-101',
-            loggedInAt: Date.now(),
-          };
-          this.saveUser(user);
-          return { success: true, user };
-        }
-      }
-    } catch {
-      // Continue with plain token
-    }
-
-    try {
-      const res = await fetch('/api/auth/qr-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrToken: token, roomId: roomId.trim() }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        return { success: false, error: data.error || 'QR Pass authentication failed' };
-      }
-
-      const user: User = {
-        id: data.user.id,
-        name: data.user.name,
-        email: data.user.email,
-        role: data.user.role,
-        roomId: data.user.roomId,
-        loggedInAt: Date.now(),
-      };
-      this.saveUser(user, data.token);
-      return { success: true, user, token: data.token };
-    } catch {
-      // Client ORM check
-      const users = this.getClientOrmUsers();
-      const matched = users.find((u) => (u as any).qrToken === token || u.id === token);
-      if (matched) {
-        const user = { ...matched, roomId: roomId.trim(), loggedInAt: Date.now() };
-        this.saveUser(user);
-        return { success: true, user };
-      }
-      return { success: false, error: 'Unrecognized QR Classroom Pass token' };
-    }
-  },
-
-  /**
    * Lists all registered users from database via ORM
    */
   async listUsers(): Promise<User[]> {
@@ -317,7 +248,6 @@ export const authService = {
           email: u.email,
           role: u.role,
           roomId: u.roomId,
-          qrToken: u.qrToken,
           createdAt: u.createdAt,
         }));
       }

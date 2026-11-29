@@ -11,6 +11,7 @@
     "clean-ports": "npx kill-port 5000 3000",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test:isl": "tsx --test tests/islRecognition.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

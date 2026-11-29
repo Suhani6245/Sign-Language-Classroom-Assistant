@@ -94,7 +94,7 @@ export const App: React.FC = () => {
     } else {
       setStudentName(user.name);
     }
-    const activeRoom = user.roomId || new URLSearchParams(window.location.search).get('room') || 'class-101';
+    const activeRoom = new URLSearchParams(window.location.search).get('room') || user.roomId || 'class-101';
     setRoomId(activeRoom);
     socketClient.setRoom(activeRoom);
     setCaptions([]);

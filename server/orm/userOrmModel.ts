@@ -9,7 +9,6 @@ export interface UserRecord {
   salt: string;
   role: 'teacher' | 'student';
   room_id: string;
-  qr_token: string;
   created_at: number;
   last_login_at: number | null;
 }
@@ -20,7 +19,6 @@ export interface SanitizedUser {
   email: string;
   role: 'teacher' | 'student';
   roomId: string;
-  qrToken: string;
   createdAt: number;
   lastLoginAt?: number | null;
 }
@@ -42,14 +40,6 @@ export class UserOrmModel {
   }
 
   /**
-   * Generates secure unique QR login token
-   */
-  public static generateQrToken(email: string, role: string): string {
-    const payload = `${email}:${role}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`;
-    return `sv_qrm_${crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32)}`;
-  }
-
-  /**
    * Maps raw database row to sanitized user object
    */
   private static toSanitized(row: any): SanitizedUser {
@@ -59,7 +49,6 @@ export class UserOrmModel {
       email: row.email,
       role: row.role,
       roomId: row.room_id || 'class-101',
-      qrToken: row.qr_token,
       createdAt: Number(row.created_at),
       lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
     };
@@ -102,12 +91,11 @@ export class UserOrmModel {
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = this.hashPassword(input.password, salt);
     const roomId = (input.roomId || 'class-101').trim();
-    const qrToken = this.generateQrToken(normalizedEmail, input.role);
     const createdAt = Date.now();
 
     const insertStmt = db.prepare(`
-      INSERT INTO users (id, name, email, password_hash, salt, role, room_id, qr_token, created_at, last_login_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (id, name, email, password_hash, salt, role, room_id, created_at, last_login_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     insertStmt.run(
@@ -118,7 +106,6 @@ export class UserOrmModel {
       salt,
       input.role,
       roomId,
-      qrToken,
       createdAt,
       createdAt
     );
@@ -129,7 +116,6 @@ export class UserOrmModel {
       email: normalizedEmail,
       role: input.role,
       roomId,
-      qrToken,
       createdAt,
       lastLoginAt: createdAt,
     };
@@ -157,23 +143,6 @@ export class UserOrmModel {
 
     return {
       ...this.toSanitized(user),
-      lastLoginAt: now,
-    };
-  }
-
-  /**
-   * Finds user by QR authentication token
-   */
-  public static findByQrToken(qrToken: string): SanitizedUser | null {
-    const db = getDatabase();
-    const stmt = db.prepare('SELECT * FROM users WHERE qr_token = ? LIMIT 1');
-    const row = stmt.get(qrToken.trim()) as any;
-    if (!row) return null;
-
-    const now = Date.now();
-    db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now, row.id);
-    return {
-      ...this.toSanitized(row),
       lastLoginAt: now,
     };
   }

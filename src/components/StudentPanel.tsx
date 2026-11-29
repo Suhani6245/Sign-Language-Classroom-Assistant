@@ -170,7 +170,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
                     {caption.confidence && (
                       <span 
                         className="text-slate-400 text-[11px] flex items-center gap-1 font-mono" 
-                        title={`Confidence: ${Math.round(caption.confidence * 100)}%`}
+                        title={`${caption.type === 'sign' ? 'Frame consistency' : 'Speech recognition confidence'}: ${Math.round(caption.confidence * 100)}%`}
                       >
                         <CheckCircle2 className="w-3 h-3 text-emerald-400" aria-hidden="true" />
                         {Math.round(caption.confidence * 100)}%

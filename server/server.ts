@@ -199,7 +199,6 @@ app.post('/api/auth/signup', (req: Request, res: Response) => {
         email: newUser.email,
         role: newUser.role,
         roomId: newUser.roomId,
-        qrToken: newUser.qrToken,
         createdAt: newUser.createdAt,
       },
       token,
@@ -247,7 +246,6 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
         email: user.email,
         role: user.role,
         roomId: targetRoom,
-        qrToken: user.qrToken,
         createdAt: user.createdAt,
         lastLoginAt: user.lastLoginAt,
       },
@@ -260,39 +258,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 });
 
-// 3. QR Classroom Pass Authentication (QRM Login)
-app.post('/api/auth/qr-login', (req: Request, res: Response) => {
-  try {
-    const { qrToken, roomId } = req.body;
-    if (!qrToken || typeof qrToken !== 'string') {
-      return res.status(400).json({ error: 'Valid QR Classroom Pass token is required' });
-    }
-
-    const user = UserOrmModel.findByQrToken(qrToken);
-    if (!user) {
-      return res.status(401).json({ error: 'Invalid or unrecognized QR Classroom Pass' });
-    }
-
-    const targetRoom = (roomId || user.roomId || 'class-101').trim();
-    const token = UserOrmModel.createSession(user.id);
-
-    console.log(`[QRM] QR Login authenticated: ${user.name} (${user.role})`);
-
-    return res.json({
-      success: true,
-      message: 'QR Classroom Pass verified successfully via QRM',
-      user: {
-        ...user,
-        roomId: targetRoom,
-      },
-      token,
-    });
-  } catch {
-    return res.status(500).json({ error: 'QR authentication failed' });
-  }
-});
-
-// 4. Current Authenticated User Session Verification
+// 3. Current Authenticated User Session Verification
 app.get('/api/auth/me', (req: Request, res: Response) => {
   try {
     const authHeader = req.headers.authorization;
@@ -312,7 +278,7 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
   }
 });
 
-// 5. Registered Users Directory (for testing & verification)
+// 4. Registered Users Directory (for testing & verification)
 app.get('/api/auth/users', (_req: Request, res: Response) => {
   try {
     const users = UserOrmModel.listAll();

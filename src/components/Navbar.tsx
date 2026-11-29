@@ -10,10 +10,8 @@ import {
   Users,
   LogOut,
   Video,
-  VideoOff,
-  QrCode
+  VideoOff
 } from 'lucide-react';
-import { downloadQrClassroomPass } from '../services/qrService';
 
 interface NavbarProps {
   role: UserRole;
@@ -204,21 +202,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             <BookOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
             <span className="hidden md:inline">ISL Guide</span>
           </button>
-
-          {/* QRM Pass Trigger */}
-          {currentUser && (
-            <button
-              type="button"
-              id="nav-qrm-pass-btn"
-              aria-label="Download QRM Digital Classroom Pass"
-              onClick={() => downloadQrClassroomPass(currentUser)}
-              className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-sky-950/60 hover:text-sky-300 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-              title="Download QRM Classroom ID Card"
-            >
-              <QrCode className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">QRM Pass</span>
-            </button>
-          )}
 
           {/* AI Notes Trigger */}
           <button

@@ -16,7 +16,6 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
         email: 'sharma@signvani.edu',
         role: 'teacher',
         roomId: 'class-101',
-        qrToken: 'sv_qrm_teacher_sharma_01',
         createdAt: 1700000000000,
       },
       {
@@ -25,7 +24,6 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
         email: 'priya@signvani.edu',
         role: 'student',
         roomId: 'class-101',
-        qrToken: 'sv_qrm_student_priya_01',
         createdAt: 1700000000000,
       },
     ],

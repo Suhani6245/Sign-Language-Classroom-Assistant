@@ -35,11 +35,18 @@ export class SignVaniDatabase {
         salt TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('teacher', 'student')),
         room_id TEXT NOT NULL DEFAULT 'class-101',
-        qr_token TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         last_login_at INTEGER
       );
     `);
+
+    const userColumns = this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+    if (userColumns.some((column) => column.name === 'qr_token')) {
+      this.db.exec(`
+        DROP INDEX IF EXISTS idx_users_qr_token;
+        ALTER TABLE users DROP COLUMN qr_token;
+      `);
+    }
 
     // 2. Active Authentication Sessions Table
     this.db.exec(`
@@ -56,7 +63,6 @@ export class SignVaniDatabase {
     // Index for high-performance lookup
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-      CREATE INDEX IF NOT EXISTS idx_users_qr_token ON users(qr_token);
       CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
     `);
   }

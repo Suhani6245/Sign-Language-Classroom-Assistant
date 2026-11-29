@@ -30,9 +30,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'Password must be at least 6 characters.' });
   }
 
-  // Generate user ID and QR token
+  // Generate user ID and session token
   const userId = `usr-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  const qrToken = `sv_qrm_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
   const sessionToken = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
 
   const user = {
@@ -41,7 +40,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     email: email.trim().toLowerCase(),
     role,
     roomId: roomId.trim() || 'class-101',
-    qrToken,
     createdAt: Date.now(),
   };
 

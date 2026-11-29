@@ -13,21 +13,18 @@ import {
   ShieldCheck, 
   CheckCircle2,
   Database,
-  QrCode,
-  Download,
   KeyRound,
   Loader2,
   Check
 } from 'lucide-react';
 import type { User, UserRole } from '../types';
 import { authService, DEMO_TEACHER, DEMO_STUDENT } from '../services/authService';
-import { downloadQrClassroomPass, generateQrSvgString } from '../services/qrService';
 
 interface LoginScreenProps {
   onLogin: (user: User) => void;
 }
 
-type AuthMode = 'login' | 'signup' | 'qr';
+type AuthMode = 'login' | 'signup';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
   const [authMode, setAuthMode] = useState<AuthMode>('login');
@@ -43,15 +40,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       ? new URLSearchParams(window.location.search).get('room') || 'class-101'
       : 'class-101'
   );
-  const [qrInput, setQrInput] = useState('');
-
   // UI state
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [savedUserForPass, setSavedUserForPass] = useState<User | null>(null);
-
   // Handle Sign In (Login)
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +65,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     try {
       const res = await authService.login(cleanEmail, password, roomId.trim() || 'class-101');
       if (res.success && res.user) {
-        setSavedUserForPass(res.user);
         setSuccessMessage('Authenticated successfully via SQLite ORM!');
         setTimeout(() => {
           onLogin(res.user!);
@@ -124,7 +116,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       );
 
       if (res.success && res.user) {
-        setSavedUserForPass(res.user);
         setSuccessMessage('Account registered and saved into database using SQLite ORM!');
         setTimeout(() => {
           onLogin(res.user!);
@@ -134,36 +125,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       }
     } catch (err: any) {
       setError(err.message || 'Server error during account creation');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Handle QRM QR Code / Pass Login
-  const handleQrLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessMessage(null);
-
-    const cleanToken = qrInput.trim();
-    if (!cleanToken) {
-      setError('Please paste or scan your QR Classroom Pass token or JSON payload');
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      const res = await authService.qrLogin(cleanToken, roomId.trim() || 'class-101');
-      if (res.success && res.user) {
-        setSuccessMessage('QR Classroom Pass verified successfully via QRM!');
-        setTimeout(() => {
-          onLogin(res.user!);
-        }, 600);
-      } else {
-        setError(res.error || 'Invalid or unrecognized QR Classroom Pass');
-      }
-    } catch (err: any) {
-      setError(err.message || 'QR verification failed');
     } finally {
       setIsLoading(false);
     }
@@ -216,24 +177,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             Inclusive ISL & Speech Platform with SQLite ORM Authentication
           </p>
 
-          {/* Database & QRM Badge */}
+          {/* Database badge */}
           <div className="mt-2 flex items-center gap-2">
             <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
               <Database className="w-3 h-3 text-emerald-400" />
               <span>SQLite ORM Active</span>
             </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1.5">
-              <QrCode className="w-3 h-3 text-sky-400" />
-              <span>QRM Pass Enabled</span>
-            </span>
           </div>
         </div>
 
-        {/* 1. Main Navigation Modes (Login vs Sign Up vs QR Pass) */}
+        {/* 1. Main Navigation Modes */}
         <div 
           role="tablist" 
           aria-label="Authentication mode selection"
-          className="grid grid-cols-3 gap-1.5 bg-slate-900 p-1.5 rounded-2xl border border-slate-800"
+          className="grid grid-cols-2 gap-1.5 bg-slate-900 p-1.5 rounded-2xl border border-slate-800"
         >
           <button
             type="button"
@@ -275,31 +232,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             <span>Sign Up</span>
           </button>
 
-          <button
-            type="button"
-            role="tab"
-            id="tab-qr-mode"
-            aria-selected={authMode === 'qr'}
-            onClick={() => {
-              setAuthMode('qr');
-              setError(null);
-              setSuccessMessage(null);
-            }}
-            className={`min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl font-bold text-xs sm:text-sm transition-all border ${
-              authMode === 'qr'
-                ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/20'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800 border-transparent'
-            }`}
-          >
-            <QrCode className="w-3.5 h-3.5 shrink-0" />
-            <span>QRM Pass</span>
-          </button>
         </div>
 
         {/* 2. Main Auth Card */}
         <div className="bg-slate-900/95 border border-slate-800 rounded-3xl p-5 sm:p-7 shadow-2xl backdrop-blur-md flex flex-col gap-4">
-          {/* Role Selector Tabs (Visible in Sign In and Sign Up modes) */}
-          {authMode !== 'qr' && (
+          {/* Role Selector Tabs */}
             <div 
               role="radiogroup" 
               aria-label="Select classroom user role"
@@ -337,7 +274,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                 <span>Teacher (Speech)</span>
               </button>
             </div>
-          )}
 
           {/* Error Banner */}
           {error && (
@@ -597,76 +533,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             </form>
           )}
 
-          {/* ===================================== */}
-          {/* C. QRM PASS / QR CODE LOGIN */}
-          {/* ===================================== */}
-          {authMode === 'qr' && (
-            <form onSubmit={handleQrLoginSubmit} className="flex flex-col gap-3.5">
-              <div className="text-center p-3 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center">
-                <div 
-                  className="w-28 h-28 my-1 flex items-center justify-center"
-                  dangerouslySetInnerHTML={{
-                    __html: generateQrSvgString(qrInput || 'sv_qrm_preview_sample_classroom_token', 110),
-                  }}
-                />
-                <span className="text-xs font-bold text-white mt-1">Classroom QRM Scanner</span>
-                <span className="text-[11px] text-slate-400">Paste your digital QR pass token or JSON payload</span>
-              </div>
-
-              <div>
-                <label htmlFor="qr-token-input" className="block text-xs font-semibold text-slate-300 mb-1">
-                  QR Classroom Pass Token / Payload
-                </label>
-                <textarea
-                  id="qr-token-input"
-                  rows={3}
-                  value={qrInput}
-                  onChange={(e) => setQrInput(e.target.value)}
-                  placeholder="Paste QR Pass token (e.g. sv_qrm_... or JSON payload)"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
-
-              <button
-                type="submit"
-                id="submit-qr-login-btn"
-                disabled={isLoading}
-                className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-xl text-white font-bold text-sm bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-50"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Verifying QRM...</span>
-                  </>
-                ) : (
-                  <>
-                    <QrCode className="w-4 h-4" />
-                    <span>Authenticate via QRM Pass</span>
-                  </>
-                )}
-              </button>
-            </form>
-          )}
-
-          {/* Download Digital QRM Pass Button (if user is identified) */}
-          {savedUserForPass && (
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-sky-400" />
-                <span className="text-xs font-bold text-white">Save Your QRM Pass</span>
-              </div>
-              <button
-                type="button"
-                id="download-my-qrm-pass-btn"
-                onClick={() => downloadQrClassroomPass(savedUserForPass)}
-                className="min-h-[36px] flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-all shadow-sm"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download Pass</span>
-              </button>
-            </div>
-          )}
-
           {/* 3. Pre-Seeded Instant Demo Logins (1-Click) */}
           <div className="pt-3 border-t border-slate-800 flex flex-col gap-2">
             <div className="flex items-center justify-between">
@@ -714,10 +580,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
           <div className="flex items-center gap-1.5">
             <Database className="w-4 h-4 text-emerald-400" />
             <span>SQLite ORM Layer</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <QrCode className="w-4 h-4 text-sky-400" />
-            <span>QRM Digital Pass</span>
           </div>
           <div className="flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-indigo-400" />

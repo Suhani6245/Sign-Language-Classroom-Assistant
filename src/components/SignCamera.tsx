@@ -7,14 +7,16 @@ import {
   HelpCircle,
   Layers,
   Loader2,
-  Activity
+  Activity,
+  Check,
+  X
 } from 'lucide-react';
 import { 
   ISLClassifier, 
   ISL_CLASSROOM_DICTIONARY 
 } from '../services/islRecognition';
 import type { HandLandmarks, PoseLandmarks } from '../services/islRecognition';
-import type { CaptionEntry } from '../types';
+import type { CaptionEntry, ISLGesture } from '../types';
 import { ttsService } from '../services/ttsService';
 
 interface SignCameraProps {
@@ -41,6 +43,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
   const [isBodyTracked, setIsBodyTracked] = useState(false);
   const [bodyTrackingEnabled, setBodyTrackingEnabled] = useState(true);
   const [manualSignSelect, setManualSignSelect] = useState('');
+  const [pendingSign, setPendingSign] = useState<ISLGesture | null>(null);
 
   // Performance refs to minimize main thread blocking
   const handLandmarkerRef = useRef<any>(null);
@@ -112,8 +115,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
   const startCamera = async () => {
     setCameraError(null);
 
-    // Initialize AI model on-demand
-    await initLandmarker();
+    const recognitionAvailable = await initLandmarker();
 
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -129,14 +131,17 @@ export const SignCamera: React.FC<SignCameraProps> = ({
         audio: false,
       });
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play().catch(() => {});
-          setIsCameraActive(true);
-        };
+      if (!videoRef.current) throw new Error('Camera preview is unavailable.');
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+      setIsCameraActive(true);
+      if (!recognitionAvailable) {
+        setCameraError('Gesture model could not load. Camera preview is active, but automatic sign suggestions are unavailable; use the sign selector instead.');
       }
     } catch (err: unknown) {
+      const stream = videoRef.current?.srcObject;
+      if (stream instanceof MediaStream) stream.getTracks().forEach((track) => track.stop());
+      if (videoRef.current) videoRef.current.srcObject = null;
       const msg = err instanceof Error ? err.message : 'Webcam permission denied';
       setCameraError(`Camera error: ${msg}. Please allow camera permissions.`);
       setIsCameraActive(false);
@@ -157,6 +162,8 @@ export const SignCamera: React.FC<SignCameraProps> = ({
     setIsCameraActive(false);
     setHandsCount(0);
     setIsBodyTracked(false);
+    setPendingSign(null);
+    classifierRef.current.resetCooldown();
   };
 
   // Draw upper-body pose skeleton on canvas
@@ -322,27 +329,13 @@ export const SignCamera: React.FC<SignCameraProps> = ({
           drawPoseLandmarks(ctx, detectedPose, canvas.width, canvas.height);
         }
 
+        const signResult = classifierRef.current.evaluate(detectedHands, detectedPose);
+        if (signResult) {
+          setPendingSign((current) => current || signResult.gesture);
+        }
+
         if (detectedHands.length > 0) {
           drawHandLandmarks(ctx, detectedHands, canvas.width, canvas.height);
-
-          // Classify gestures with integrated body posture kinematics
-          const signResult = classifierRef.current.evaluate(detectedHands, detectedPose);
-          if (signResult) {
-            if (ttsEnabled) {
-              ttsService.speak(`${studentName.trim() || 'Student'} signed: ${signResult.gesture.englishMeaning}`);
-            }
-
-            const newCaption: CaptionEntry = {
-              id: `isl-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-              sender: studentName.trim() || 'Student (ISL)',
-              role: 'student',
-              type: 'sign',
-              text: `${signResult.gesture.englishMeaning} (${signResult.gesture.hindiMeaning})`,
-              timestamp: Date.now(),
-              confidence: signResult.confidence,
-            };
-            onNewCaption(newCaption);
-          }
         }
       }
 
@@ -350,7 +343,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
     }
 
     animFrameId.current = requestAnimationFrame(runLoop);
-  }, [onNewCaption, studentName, ttsEnabled, bodyTrackingEnabled]);
+  }, [bodyTrackingEnabled]);
 
   useEffect(() => {
     if (isCameraActive) {
@@ -410,7 +403,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
             <div className="flex items-center flex-wrap gap-2">
               <h2 className="text-base sm:text-lg font-bold text-white m-0">ISL Gesture Camera</h2>
               <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                AI Vision
+                Landmark Tracking
               </span>
               <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
                 <Activity className="w-3 h-3 text-cyan-400" aria-hidden="true" />
@@ -418,7 +411,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 m-0">
-              Webcam detects upper-body posture and hand signs in real time.
+              Experimental static hand-shape suggestions. Confirm each suggestion before it is shared.
             </p>
           </div>
         </div>
@@ -488,7 +481,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
             <button
               type="button"
               id="start-sign-camera-btn"
-              aria-label={modelLoading ? 'Loading AI Model, please wait' : 'Enable Sign Language Camera'}
+              aria-label={modelLoading ? 'Loading hand landmark model, please wait' : 'Enable Sign Language Camera'}
               onClick={startCamera}
               disabled={modelLoading}
               className="min-h-[44px] flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs sm:text-sm shadow-lg shadow-indigo-600/30 transition-all border border-indigo-500"
@@ -496,7 +489,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
               {modelLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Loading AI Engine...</span>
+                  <span>Loading hand model...</span>
                 </>
               ) : (
                 <>
@@ -545,6 +538,23 @@ export const SignCamera: React.FC<SignCameraProps> = ({
           className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs"
         >
           {cameraError}
+        </div>
+      )}
+
+      {pendingSign && (
+        <div role="status" className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+          <span>Possible sign: <strong>{pendingSign.name}</strong>. Confirm only if this matches your intended sign.</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => {
+              sendManualSign(pendingSign.id);
+              setPendingSign(null);
+            }} className="min-h-[40px] flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
+              <Check className="h-4 w-4" aria-hidden="true" /> Confirm and send
+            </button>
+            <button type="button" onClick={() => setPendingSign(null)} className="min-h-[40px] flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700">
+              <X className="h-4 w-4" aria-hidden="true" /> Dismiss
+            </button>
+          </div>
         </div>
       )}
 
