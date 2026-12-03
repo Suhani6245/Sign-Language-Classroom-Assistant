@@ -36,6 +36,54 @@ import type { SocketMessage } from '../services/socketClient';
 
 type WebRtcSignal = Extract<SocketMessage, { type: 'WEBRTC_SIGNAL' }>;
 
+interface RemoteParticipantState {
+  id: string;
+  name: string;
+  role: 'teacher' | 'student';
+  isMicOn: boolean;
+  isCamOn: boolean;
+  lastActive: number;
+  stream: MediaStream | null;
+}
+
+const RemoteParticipantTile: React.FC<{
+  participant: RemoteParticipantState;
+  onPlaybackError: () => void;
+}> = ({ participant, onPlaybackError }) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !participant.stream) return;
+    video.srcObject = participant.stream;
+    void video.play().catch(onPlaybackError);
+  }, [participant.stream, onPlaybackError]);
+
+  return (
+    <div className="relative aspect-video min-w-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-950">
+      {participant.stream ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          aria-label={`${participant.name} live audio and video`}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full items-center justify-center text-2xl font-bold text-slate-500">
+          {participant.name.trim().slice(0, 2).toUpperCase()}
+        </div>
+      )}
+      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-black/70 px-2 py-1 text-[11px]">
+        <span className="truncate font-semibold text-white">{participant.name}</span>
+        <span className={participant.isMicOn ? 'text-emerald-300' : 'text-slate-400'}>
+          {participant.isMicOn ? 'Mic on' : 'Muted'}
+        </span>
+      </div>
+    </div>
+  );
+};
+
 function isIceServer(value: unknown): value is RTCIceServer {
   if (!value || typeof value !== 'object') return false;
   const server = value as { urls?: unknown; username?: unknown; credential?: unknown };
@@ -97,16 +145,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [interimSpeech, setInterimSpeech] = useState('');
   const [latestRecognizedSign, setLatestRecognizedSign] = useState<string | null>(null);
   const [pendingSign, setPendingSign] = useState<RecognizedSignResult | null>(null);
-  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteParticipants, setRemoteParticipants] = useState(new Map<string, RemoteParticipantState>());
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [signalingConnected, setSignalingConnected] = useState(socketClient.getConnectionStatus());
-  const [remotePeerStatus, setRemotePeerStatus] = useState<{
-    name: string;
-    role: 'teacher' | 'student';
-    isMicOn: boolean;
-    isCamOn: boolean;
-    lastActive: number;
-  } | null>(null);
 
   // Video / Canvas refs
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -139,6 +180,27 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     const secs = totalSec % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
+
+  const updateRemoteParticipant = useCallback((
+    id: string,
+    update: Partial<Omit<RemoteParticipantState, 'id'>>
+  ) => {
+    setRemoteParticipants((current) => {
+      const previous = current.get(id);
+      if (!previous && (!update.name || !update.role)) return current;
+      const next = new Map(current);
+      next.set(id, {
+        id,
+        name: update.name ?? previous?.name ?? 'Classroom participant',
+        role: update.role ?? previous?.role ?? (currentUser.role === 'teacher' ? 'student' : 'teacher'),
+        isMicOn: update.isMicOn ?? previous?.isMicOn ?? false,
+        isCamOn: update.isCamOn ?? previous?.isCamOn ?? false,
+        lastActive: update.lastActive ?? Date.now(),
+        stream: update.stream ?? previous?.stream ?? null,
+      });
+      return next;
+    });
+  }, [currentUser.role]);
 
   const createPeerConnection = useCallback((participant: { id: string; name: string; role: 'teacher' | 'student' }) => {
     const existing = peerConnectionsRef.current.get(participant.id);
@@ -176,13 +238,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     };
     peer.ontrack = (event) => {
       const stream = event.streams[0] || new MediaStream([event.track]);
-      setRemoteStream(stream);
-      setRemotePeerStatus({
+      updateRemoteParticipant(participant.id, {
         name: participant.name,
         role: participant.role,
-        isMicOn: true,
-        isCamOn: stream.getVideoTracks().some((track) => track.enabled),
+        isMicOn: stream.getAudioTracks().some((track) => track.enabled && track.readyState === 'live'),
+        isCamOn: stream.getVideoTracks().some((track) => track.enabled && track.readyState === 'live'),
         lastActive: Date.now(),
+        stream,
       });
     };
     peer.onnegotiationneeded = async () => {
@@ -243,9 +305,21 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
     peerSignalHandlersRef.current.set(participant.id, receiveSignal);
     return peer;
-  }, [currentUser.id]);
+  }, [currentUser.id, updateRemoteParticipant]);
 
   useEffect(() => socketClient.onConnectionStatus(setSignalingConnected), []);
+
+  const remoteParticipantList = Array.from(remoteParticipants.values());
+  const primaryRemoteParticipant = remoteParticipantList.find((participant) => participant.role !== currentUser.role) ||
+    remoteParticipantList[0] ||
+    null;
+  const additionalRemoteParticipants = remoteParticipantList.filter(
+    (participant) => participant.id !== primaryRemoteParticipant?.id
+  );
+  const remoteStream = primaryRemoteParticipant?.stream ?? null;
+  const handleRemotePlaybackError = useCallback(() => {
+    setMediaError('Your browser blocked remote audio/video playback. Interact with the meeting to enable playback.');
+  }, []);
 
   useEffect(() => {
     if (remoteVideoRef.current) {
@@ -262,32 +336,38 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   useEffect(() => {
     const peerConnections = peerConnectionsRef.current;
     const peerSignalHandlers = peerSignalHandlersRef.current;
-    socketClient.send({
-      type: 'JOIN_MEETING',
-      participant: {
-        id: currentUser.id,
-        name: currentUser.name,
-        role: currentUser.role,
-        hasCamera: false,
-        hasMic: false,
-        joinedAt: Date.now(),
-      },
-    });
 
     const unsubscribe = socketClient.onMessage((msg) => {
       if (msg.type === 'MEETING_PARTICIPANTS') {
         msg.participants
           .filter((participant) => participant.id !== currentUser.id)
-          .forEach((participant) => createPeerConnection(participant));
+          .forEach((participant) => {
+            updateRemoteParticipant(participant.id, {
+              name: participant.name,
+              role: participant.role,
+              isMicOn: participant.hasMic,
+              isCamOn: participant.hasCamera,
+            });
+            createPeerConnection(participant);
+          });
       } else if (msg.type === 'JOIN_MEETING' && msg.participant.id !== currentUser.id) {
+        updateRemoteParticipant(msg.participant.id, {
+          name: msg.participant.name,
+          role: msg.participant.role,
+          isMicOn: msg.participant.hasMic,
+          isCamOn: msg.participant.hasCamera,
+        });
         createPeerConnection(msg.participant);
       } else if (msg.type === 'LEAVE_MEETING') {
         const peer = peerConnectionsRef.current.get(msg.participantId);
         peer?.close();
         peerConnectionsRef.current.delete(msg.participantId);
         peerSignalHandlersRef.current.delete(msg.participantId);
-        setRemoteStream(null);
-        setRemotePeerStatus(null);
+        setRemoteParticipants((current) => {
+          const next = new Map(current);
+          next.delete(msg.participantId);
+          return next;
+        });
       } else if (
         msg.type === 'WEBRTC_SIGNAL' &&
         msg.targetId === currentUser.id &&
@@ -298,10 +378,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           name: 'Classroom participant',
           role: currentUser.role === 'teacher' ? 'student' as const : 'teacher' as const,
         };
+        updateRemoteParticipant(participant.id, {
+          name: participant.name,
+          role: participant.role,
+        });
         createPeerConnection(participant);
         void peerSignalHandlersRef.current.get(msg.senderId)?.(msg);
-      } else if (msg.type === 'PARTICIPANT_UPDATE' && msg.role !== currentUser.role) {
-          setRemotePeerStatus({
+      } else if (msg.type === 'PARTICIPANT_UPDATE' && msg.id !== currentUser.id) {
+          updateRemoteParticipant(msg.id, {
             name: msg.name,
             role: msg.role,
             isMicOn: msg.isMicOn,
@@ -321,22 +405,37 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       peerConnections.clear();
       peerSignalHandlers.clear();
     };
-  }, [currentUser.id, currentUser.name, currentUser.role, createPeerConnection]);
+  }, [currentUser.id, currentUser.name, currentUser.role, createPeerConnection, updateRemoteParticipant]);
 
   useEffect(() => {
+    if (!signalingConnected) return;
+    socketClient.send({
+      type: 'JOIN_MEETING',
+      participant: {
+        id: currentUser.id,
+        name: currentUser.name,
+        role: currentUser.role,
+        hasCamera: false,
+        hasMic: false,
+        joinedAt: Date.now(),
+      },
+    });
+  }, [currentUser.id, currentUser.name, currentUser.role, signalingConnected]);
+
+  useEffect(() => {
+    if (!signalingConnected) return;
     socketClient.send({
       type: 'PARTICIPANT_UPDATE',
+      id: currentUser.id,
       role: currentUser.role,
       name: currentUser.name,
       isMicOn,
       isCamOn,
     });
-  }, [currentUser.name, currentUser.role, isCamOn, isMicOn]);
+  }, [currentUser.id, currentUser.name, currentUser.role, isCamOn, isMicOn, signalingConnected]);
 
-  // 3. Teacher Microphone Speech Recognition
+  // 3. Meeting microphone speech recognition
   useEffect(() => {
-    if (currentUser.role !== 'teacher') return;
-
     speechService.onTranscript((text, isFinal, confidence) => {
       if (!isFinal) {
         setInterimSpeech(text);
@@ -345,7 +444,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         const newEntry: CaptionEntry = {
           id: `meet-speech-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
           sender: currentUser.name,
-          role: 'teacher',
+          role: currentUser.role,
           type: 'speech',
           text,
           timestamp: Date.now(),
@@ -354,7 +453,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         onNewCaption(newEntry);
       }
     });
-  }, [currentUser, speechService, onNewCaption]);
+    speechService.onError(setMediaError);
+  }, [currentUser.name, currentUser.role, speechService, onNewCaption]);
 
   // 4. Lazy-load MediaPipe Vision Models for Student ISL Recognition
   const initLandmarker = async (): Promise<boolean> => {
@@ -637,7 +737,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           }
         });
       });
-      if (currentUser.role === 'teacher') speechService.stop();
+      speechService.stop();
+      setInterimSpeech('');
       setIsMicOn(false);
       return;
     }
@@ -657,13 +758,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       localMediaStreamRef.current.addTrack(audioTrack);
       addTrackToPeers(audioTrack);
       setIsMicOn(true);
-      if (currentUser.role === 'teacher') {
-        const captionsStarted = speechService.start();
-        if (!captionsStarted && !speechService.getStatus()) {
-          setMediaError(speechService.isSupported()
-            ? 'Meeting microphone is connected, but speech captioning could not start.'
-            : 'Meeting microphone is connected, but speech captions are not supported in this browser.');
-        }
+      const captionsStarted = speechService.start();
+      if (!captionsStarted && !speechService.getStatus()) {
+        setMediaError(speechService.isSupported()
+          ? 'Meeting microphone is connected, but speech captioning could not start.'
+          : 'Meeting microphone is connected, but speech captions are not supported in this browser.');
       }
     } catch (error) {
       if (audioTrack) {
@@ -703,11 +802,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     return () => {
       stopCamera();
       localStream.getTracks().forEach((track) => track.stop());
-      if (currentUser.role === 'teacher') {
-        speechService.stop();
-      }
+      speechService.stop();
     };
-  }, [currentUser.role, speechService, stopCamera]);
+  }, [speechService, stopCamera]);
 
   // Quick Sign Broadcast
   const sendManualSign = (gestureKey: string, confidence = 1.0) => {
@@ -872,15 +969,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between pointer-events-none">
                 <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-sky-300 border border-sky-500/30">
                   <Radio className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                  <span>{isLocalTeacher ? `${currentUser.name} (You - Teacher)` : remotePeerStatus?.name || 'Prof. Sharma (Teacher)'}</span>
+                  <span>{isLocalTeacher ? `${currentUser.name} (You - Teacher)` : primaryRemoteParticipant?.name || 'Waiting for teacher'}</span>
                 </span>
 
                 <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                  (isLocalTeacher ? isMicOn : remotePeerStatus?.isMicOn ?? true)
+                  (isLocalTeacher ? isMicOn : primaryRemoteParticipant?.isMicOn ?? false)
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                     : 'bg-slate-800 text-slate-400 border-slate-700'
                 }`}>
-                  {(isLocalTeacher ? isMicOn : remotePeerStatus?.isMicOn ?? true) ? 'LIVE VOICE' : 'MUTED'}
+                  {(isLocalTeacher ? isMicOn : primaryRemoteParticipant?.isMicOn ?? false) ? 'LIVE VOICE' : 'MUTED'}
                 </span>
               </div>
 
@@ -926,13 +1023,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
                 {/* Teacher Subtitle Banner (Bottom of Tile) */}
                 <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 pointer-events-none">
-                  {(interimSpeech || (isLocalTeacher && captions.filter((c) => c.role === 'teacher').slice(-1)[0])) && (
+                  {((isLocalTeacher && interimSpeech) || (isLocalTeacher && captions.filter((c) => c.role === 'teacher').slice(-1)[0])) && (
                     <div className="bg-black/85 backdrop-blur-md border border-sky-500/40 rounded-xl px-3 py-1.5 shadow-lg">
                       <div className="text-[10px] font-bold text-sky-400 uppercase tracking-wider mb-0.5">
                         Teacher Speech Subtitles:
                       </div>
                       <p className="text-xs font-medium text-white m-0 truncate">
-                        {interimSpeech || captions.filter((c) => c.role === 'teacher').slice(-1)[0]?.text}
+                        {(isLocalTeacher && interimSpeech) || captions.filter((c) => c.role === 'teacher').slice(-1)[0]?.text}
                       </p>
                     </div>
                   )}
@@ -946,7 +1043,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between pointer-events-none">
                 <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-indigo-300 border border-indigo-500/30">
                   <HandMetal className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
-                  <span>{!isLocalTeacher ? `${currentUser.name} (You - ISL)` : remotePeerStatus?.name || 'Priya (Student - ISL)'}</span>
+                  <span>{!isLocalTeacher ? `${currentUser.name} (You - ISL)` : primaryRemoteParticipant?.name || 'Waiting for students'}</span>
                 </span>
 
                 <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
@@ -1007,14 +1104,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
                 {/* Sign Translation Banner (Bottom of Tile) */}
                 <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 pointer-events-none">
-                  {(latestRecognizedSign || captions.filter((c) => c.role === 'student').slice(-1)[0]) && (
+                  {(latestRecognizedSign || captions.filter((c) => c.role === 'student' && c.type === 'sign').slice(-1)[0]) && (
                     <div className="bg-black/85 backdrop-blur-md border border-indigo-500/40 rounded-xl px-3 py-1.5 shadow-lg">
                       <div className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                         <span>Recognized ISL Sign:</span>
                         <span className="text-emerald-400 font-normal">Translated to Voice</span>
                       </div>
                       <p className="text-xs font-bold text-white m-0 truncate">
-                        {latestRecognizedSign || captions.filter((c) => c.role === 'student').slice(-1)[0]?.text}
+                        {latestRecognizedSign || captions.filter((c) => c.role === 'student' && c.type === 'sign').slice(-1)[0]?.text}
                       </p>
                     </div>
                   )}
@@ -1022,6 +1119,23 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             </div>
           </div>
+
+          {additionalRemoteParticipants.length > 0 && (
+            <section aria-label="Additional meeting participants" className="rounded-xl border border-slate-800 bg-slate-900 p-3">
+              <h2 className="mb-2 text-xs font-bold text-slate-300">
+                Other participants ({additionalRemoteParticipants.length})
+              </h2>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {additionalRemoteParticipants.map((participant) => (
+                  <RemoteParticipantTile
+                    key={participant.id}
+                    participant={participant}
+                    onPlaybackError={handleRemotePlaybackError}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Quick ISL Express Bar for Instant Classroom Communication */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
@@ -1143,7 +1257,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
           {/* Transcript List Feed (Latest on Top) */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-            {filteredCaptions.length === 0 ? (
+            {interimSpeech && (
+              <div role="status" className="rounded-xl border border-sky-500/40 bg-sky-950/30 p-3">
+                <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                  {currentUser.name} is speaking
+                </div>
+                <p className="m-0 text-xs leading-relaxed text-white">{interimSpeech}</p>
+              </div>
+            )}
+            {filteredCaptions.length === 0 && !interimSpeech ? (
               <div className="flex flex-col items-center justify-center h-full py-10 text-center text-slate-500">
                 <MessageSquare className="w-8 h-8 text-slate-700 mb-2" aria-hidden="true" />
                 <p className="text-xs m-0">No statements recorded in this view.</p>
@@ -1163,7 +1285,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     <span className={`font-bold flex items-center gap-1.5 ${
                       entry.role === 'teacher' ? 'text-sky-300' : 'text-indigo-300'
                     }`}>
-                      {entry.role === 'teacher' ? (
+                      {entry.type === 'speech' ? (
                         <Radio className="w-3 h-3 text-sky-400" aria-hidden="true" />
                       ) : (
                         <HandMetal className="w-3 h-3 text-indigo-400" aria-hidden="true" />

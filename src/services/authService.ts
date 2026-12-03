@@ -30,6 +30,8 @@ export const DEMO_STUDENT: User = {
   loggedInAt: Date.now(),
 };
 
+const DEMO_USERS = [DEMO_TEACHER, DEMO_STUDENT];
+
 export const authService = {
   /**
    * Retrieves the current authenticated user from storage
@@ -102,17 +104,18 @@ export const authService = {
   },
 
   getClientOrmUsers(): User[] {
-    if (typeof window === 'undefined') return [DEMO_TEACHER, DEMO_STUDENT];
+    if (typeof window === 'undefined') return DEMO_USERS;
     try {
       const raw = localStorage.getItem(CLIENT_ORM_KEY);
-      if (!raw) {
-        const initial = [DEMO_TEACHER, DEMO_STUDENT];
-        localStorage.setItem(CLIENT_ORM_KEY, JSON.stringify(initial));
-        return initial;
-      }
-      return JSON.parse(raw);
+      const users = raw ? JSON.parse(raw) as User[] : [];
+      const registeredUsers = users.filter((user) =>
+        !DEMO_USERS.some((demoUser) => demoUser.id === user.id || demoUser.email === user.email?.toLowerCase())
+      );
+      const activeUsers = [...DEMO_USERS, ...registeredUsers];
+      localStorage.setItem(CLIENT_ORM_KEY, JSON.stringify(activeUsers));
+      return activeUsers;
     } catch {
-      return [DEMO_TEACHER, DEMO_STUDENT];
+      return DEMO_USERS;
     }
   },
 

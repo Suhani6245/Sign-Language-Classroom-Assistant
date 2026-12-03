@@ -19,8 +19,8 @@ export function summarizeClassroomTranscript(
     };
   }
 
-  const teacherEntries = captions.filter((c) => c.role === 'teacher' || c.type === 'speech');
-  const studentEntries = captions.filter((c) => c.role === 'student' || c.type === 'sign');
+  const teacherEntries = captions.filter((c) => c.role === 'teacher');
+  const studentEntries = captions.filter((c) => c.role === 'student');
 
   const allTexts = captions.map((c) => c.text.trim());
   const teacherTexts = teacherEntries.map((c) => c.text.trim());
@@ -84,6 +84,12 @@ export function summarizeClassroomTranscript(
   // Extract student sign/speech contributions & doubts
   if (studentEntries.length > 0) {
     const studentNames = Array.from(new Set(studentEntries.map((s) => s.sender.replace(/\s*\(ISL\)/i, '').trim())));
+    const contributionTypes = new Set(studentEntries.map((entry) => entry.type));
+    const contributionChannel = contributionTypes.size > 1
+      ? 'speech and Indian Sign Language'
+      : contributionTypes.has('speech')
+      ? 'spoken voice'
+      : 'Indian Sign Language';
     const studentQueries = studentEntries.filter((s) => 
       /doubt|question|repeat|explain|help|slow|how|why|what|शंका|प्रश्न|दोबारा/i.test(s.text)
     );
@@ -91,11 +97,11 @@ export function summarizeClassroomTranscript(
     if (studentQueries.length > 0) {
       const sampleDoubt = studentQueries[0].text;
       summaryPoints.push(
-        `Interactive Student Participation: ${studentNames.join(', ')} actively engaged via Indian Sign Language, raising query: "${sampleDoubt}".`
+        `Interactive Student Participation: ${studentNames.join(', ')} actively engaged via ${contributionChannel}, raising query: "${sampleDoubt}".`
       );
     } else {
       summaryPoints.push(
-        `Student Engagement: ${studentNames.join(', ')} contributed ${studentEntries.length} sign statements synchronized into classroom captions.`
+        `Student Engagement: ${studentNames.join(', ')} contributed ${studentEntries.length} statement${studentEntries.length === 1 ? '' : 's'} via ${contributionChannel}, synchronized into classroom captions.`
       );
     }
   }

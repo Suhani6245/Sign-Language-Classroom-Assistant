@@ -1,5 +1,5 @@
 // Vercel Serverless Function: POST /api/auth/login
-// Handles user authentication — stateless validation with demo accounts
+// Handles user authentication for serverless deployments
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -9,19 +9,18 @@ interface LoginBody {
   roomId?: string;
 }
 
-// Demo credentials (same as ORM-seeded defaults)
-const DEMO_USERS: Record<string, { id: string; name: string; role: 'teacher' | 'student'; passwordHash: string }> = {
+const DEMO_USERS: Record<string, { id: string; name: string; role: 'teacher' | 'student'; password: string }> = {
   'sharma@signvani.edu': {
     id: 'usr-teacher-01',
     name: 'Prof. Sharma',
     role: 'teacher',
-    passwordHash: 'teacher123',
+    password: 'teacher123',
   },
   'priya@signvani.edu': {
     id: 'usr-student-01',
     name: 'Priya',
     role: 'student',
-    passwordHash: 'student123',
+    password: 'student123',
   },
 };
 
@@ -37,10 +36,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const normalizedEmail = email.trim().toLowerCase();
-
-  // Check demo users first
   const demo = DEMO_USERS[normalizedEmail];
-  if (demo && demo.passwordHash === password) {
+  if (demo && demo.password === password) {
     const sessionToken = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
     return res.status(200).json({
       success: true,

@@ -1,5 +1,5 @@
 // Vercel Serverless Function: GET /api/auth/users
-// Returns list of demo users (registered users are stored client-side on Vercel)
+// Returns demo users (registered users are stored client-side on Vercel)
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -24,7 +24,7 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
         email: 'priya@signvani.edu',
         role: 'student',
         roomId: 'class-101',
-        createdAt: 1700000000000,
+        createdAt: 1700000000001,
       },
     ],
     ormStatus: 'VERCEL_SERVERLESS',

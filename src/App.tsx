@@ -29,7 +29,7 @@ export const App: React.FC = () => {
     currentUser?.role === 'teacher' ? currentUser.name : 'Prof. Sharma'
   );
   const [studentName, setStudentName] = useState(() => 
-    currentUser?.role === 'student' ? currentUser.name : 'Priya'
+    currentUser?.role === 'student' ? currentUser.name : ''
   );
   const [roomId, setRoomId] = useState(() => {
     const invitedRoom = typeof window !== 'undefined'
@@ -138,7 +138,7 @@ export const App: React.FC = () => {
   // Seed sample classroom interaction for demo
   const loadDemoData = () => {
     const activeTeacher = role === 'teacher' ? teacherName : 'Prof. Sharma';
-    const activeStudent = role === 'student' ? studentName : 'Priya';
+    const activeStudent = role === 'student' ? studentName : 'Student';
 
     const demoCaptions: CaptionEntry[] = [
       {

@@ -191,33 +191,17 @@ export class UserOrmModel {
     return rows.map((r) => this.toSanitized(r));
   }
 
-  /**
-   * Pre-seeds initial demo accounts if database is fresh
-   */
   public static seedDemoUsers(): void {
-    const teacherEmail = 'sharma@signvani.edu';
-    const studentEmail = 'priya@signvani.edu';
+    const demoAccounts = [
+      { name: 'Prof. Sharma', email: 'sharma@signvani.edu', password: 'teacher123', role: 'teacher' },
+      { name: 'Priya', email: 'priya@signvani.edu', password: 'student123', role: 'student' },
+    ] as const;
 
-    if (!this.findByEmail(teacherEmail)) {
-      this.create({
-        name: 'Prof. Sharma',
-        email: teacherEmail,
-        password: 'teacher123',
-        role: 'teacher',
-        roomId: 'class-101',
-      });
-      console.log('✅ [ORM] Pre-seeded demo teacher: Prof. Sharma (sharma@signvani.edu)');
-    }
-
-    if (!this.findByEmail(studentEmail)) {
-      this.create({
-        name: 'Priya',
-        email: studentEmail,
-        password: 'student123',
-        role: 'student',
-        roomId: 'class-101',
-      });
-      console.log('✅ [ORM] Pre-seeded demo student: Priya (priya@signvani.edu)');
+    for (const account of demoAccounts) {
+      if (!this.findByEmail(account.email)) {
+        this.create({ ...account, roomId: 'class-101' });
+        console.log(`[ORM] Seeded demo ${account.role}: ${account.email}.`);
+      }
     }
   }
 }

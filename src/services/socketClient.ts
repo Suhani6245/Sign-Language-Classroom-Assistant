@@ -7,7 +7,7 @@ export type SocketMessage =
   | { type: 'ROOM_STATE'; room: ClassroomRoom }
   | { type: 'STUDENT_JOINED'; studentName: string }
   | { type: 'TEACHER_STATUS'; isLive: boolean }
-  | { type: 'PARTICIPANT_UPDATE'; role: 'teacher' | 'student'; name: string; isMicOn: boolean; isCamOn: boolean }
+  | { type: 'PARTICIPANT_UPDATE'; id: string; role: 'teacher' | 'student'; name: string; isMicOn: boolean; isCamOn: boolean }
   | { type: 'JOIN_MEETING'; participant: MeetingParticipant }
   | { type: 'LEAVE_MEETING'; participantId: string }
   | { type: 'MEETING_PARTICIPANTS'; participants: MeetingParticipant[] }
@@ -143,10 +143,12 @@ export class ClassroomSocketClient {
       this.channel = new BroadcastChannel(`signvani_room_${roomId}`);
       this.channel.onmessage = (event) => this.notify(event.data);
     }
-    if (this.ws) {
-      this.ws.close();
-      this.connectWebSocket();
-    }
+    this.isConnected = false;
+    this.notifyConnectionStatus();
+    const previousSocket = this.ws;
+    this.ws = null;
+    previousSocket?.close();
+    this.connectWebSocket();
   }
 
   public getConnectionStatus(): boolean {

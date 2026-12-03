@@ -7,7 +7,7 @@ import { UserOrmModel } from './orm/userOrmModel.js';
 
 dotenv.config();
 
-// Initialize and seed demo users via ORM
+// Initialize demo accounts via ORM.
 try {
   UserOrmModel.seedDemoUsers();
 } catch (e) {
@@ -108,6 +108,20 @@ wss.on('connection', (ws: WebSocket, req) => {
         const roomMap = meetingParticipants.get(roomId)!;
         roomMap.set(message.participant.id, message.participant);
         participantId = message.participant.id;
+        ws.send(JSON.stringify({
+          type: 'MEETING_PARTICIPANTS',
+          participants: Array.from(roomMap.values()).filter(
+            (participant) => participant.id !== message.participant.id
+          ),
+        }));
+      } else if (message.type === 'PARTICIPANT_UPDATE' && message.id) {
+        const participant = meetingParticipants.get(roomId)?.get(message.id);
+        if (participant) {
+          participant.name = message.name;
+          participant.role = message.role;
+          participant.hasMic = message.isMicOn;
+          participant.hasCamera = message.isCamOn;
+        }
       } else if (message.type === 'LEAVE_MEETING' && message.participantId) {
         const roomMap = meetingParticipants.get(roomId);
         if (roomMap) {

@@ -49,7 +49,8 @@ SignVani is an inclusive accessibility platform for modern educational classroom
 ### 5. 📡 Real-Time Multi-Device Classroom Sync
 - **WebSocket Server**: Synchronizes teacher and student screens instantly across room codes (`class-101`).
 - **Local Multi-Tab Demo**: Includes `BroadcastChannel` fallback for zero-configuration testing across multiple tabs on the same computer.
-- **Meeting media**: WebRTC sends camera and microphone tracks peer-to-peer; WebSocket carries signaling messages.
+- **Multi-participant meetings**: WebSocket presence and WebRTC peer connections support multiple students in the same room.
+- **Meeting media and captions**: WebRTC sends camera and microphone tracks peer-to-peer; both teacher and student microphone speech can appear in the shared transcript.
 
 ---
 

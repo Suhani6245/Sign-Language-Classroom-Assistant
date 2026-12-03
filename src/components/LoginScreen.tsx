@@ -18,7 +18,7 @@ import {
   Check
 } from 'lucide-react';
 import type { User, UserRole } from '../types';
-import { authService, DEMO_TEACHER, DEMO_STUDENT } from '../services/authService';
+import { authService, DEMO_STUDENT, DEMO_TEACHER } from '../services/authService';
 
 interface LoginScreenProps {
   onLogin: (user: User) => void;
@@ -130,14 +130,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     }
   };
 
-  // 1-Click Quick Demo Sign In
   const handleQuickDemo = async (demoUser: User) => {
     setIsLoading(true);
     try {
-      // Check ORM login or fallback
+      const password = demoUser.role === 'teacher' ? 'teacher123' : 'student123';
       const res = await authService.login(
         demoUser.email,
-        demoUser.role === 'teacher' ? 'teacher123' : 'student123',
+        password,
         roomId.trim() || demoUser.roomId
       );
       if (res.success && res.user) {
@@ -313,7 +312,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={selectedRole === 'teacher' ? 'sharma@signvani.edu' : 'priya@signvani.edu'}
+                    placeholder="Enter your registered email"
                     required
                     className="w-full min-h-[46px] bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
@@ -533,44 +532,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             </form>
           )}
 
-          {/* 3. Pre-Seeded Instant Demo Logins (1-Click) */}
           <div className="pt-3 border-t border-slate-800 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>Instant 1-Click Demo Accounts</span>
-              </span>
-              <span className="text-[10px] text-emerald-400 font-mono">ORM Seeded</span>
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>Quick demo login</span>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                id="demo-teacher-login-btn"
-                aria-label="Instant Sign-in as Demo Teacher"
-                onClick={() => handleQuickDemo(DEMO_TEACHER)}
-                className="min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-              >
-                <div className="flex items-center gap-2">
-                  <Mic className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Prof. Sharma</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">Teacher</span>
-              </button>
-
-              <button
-                type="button"
-                id="demo-student-login-btn"
-                aria-label="Instant Sign-in as Demo Student"
-                onClick={() => handleQuickDemo(DEMO_STUDENT)}
-                className="min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-              >
-                <div className="flex items-center gap-2">
-                  <HandMetal className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Priya</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono">Student</span>
-              </button>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { user: DEMO_TEACHER, Icon: Mic, label: 'Prof. Sharma', role: 'Professor' },
+                { user: DEMO_STUDENT, Icon: HandMetal, label: 'Priya', role: 'Student' },
+              ].map(({ user, Icon, label, role }) => (
+                <button
+                  key={user.id}
+                  type="button"
+                  onClick={() => handleQuickDemo(user)}
+                  disabled={isLoading}
+                  className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className="w-3.5 h-3.5 text-sky-400" />
+                    {label}
+                  </span>
+                  <span className="text-[10px] text-slate-400">{role}</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>
