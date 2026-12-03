@@ -1,4 +1,4 @@
-# SignVani (साइनवाणी)
+# SignVani
 ### Indian Sign Language (ISL) & Speech-to-Text Classroom Accessibility Platform
 
 SignVani is an inclusive accessibility platform for modern educational classrooms. It supports **Speech-to-Text** captioning, classroom communication, and an experimental, limited static-sign suggestion feature.
