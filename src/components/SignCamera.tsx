@@ -447,7 +447,7 @@ export const SignCamera: React.FC<SignCameraProps> = ({
       </div>
 
       {/* Video & Tracking Canvas Viewport */}
-      <div className="relative aspect-video max-h-[340px] bg-slate-950 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center">
+      <div className="relative w-full aspect-video max-h-[340px] bg-slate-950 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center">
         {/* Hidden video element */}
         <video
           ref={videoRef}
@@ -573,12 +573,12 @@ export const SignCamera: React.FC<SignCameraProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-1 sm:max-w-md">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 sm:max-w-md min-w-0">
           <select
             id="manual-sign-select"
             value={manualSignSelect}
             onChange={(e) => setManualSignSelect(e.target.value)}
-            className="flex-1 min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+            className="flex-1 min-w-0 min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
           >
             <option value="">Choose a sign to broadcast...</option>
             {Object.values(ISL_CLASSROOM_DICTIONARY).map((g) => (

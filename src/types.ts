@@ -63,3 +63,30 @@ export interface MeetingParticipant {
   hasMic: boolean;
   joinedAt: number;
 }
+
+export type FeedbackType = 'complaint' | 'feedback';
+export type FeedbackSeverity = 'low' | 'medium' | 'high';
+export type FeedbackStatus = 'open' | 'in_review' | 'resolved';
+export type FeedbackCategory =
+  | 'video_meeting'
+  | 'audio_captions'
+  | 'isl_camera'
+  | 'accessibility_ui'
+  | 'classroom_conduct'
+  | 'other';
+
+export interface FeedbackComplaint {
+  id: string;
+  userId?: string;
+  userName: string;
+  userEmail?: string;
+  userRole: UserRole;
+  roomId: string;
+  type: FeedbackType;
+  category: FeedbackCategory;
+  severity: FeedbackSeverity;
+  subject: string;
+  description: string;
+  status: FeedbackStatus;
+  createdAt: number;
+}

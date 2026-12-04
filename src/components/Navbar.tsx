@@ -10,7 +10,8 @@ import {
   Users,
   LogOut,
   Video,
-  VideoOff
+  VideoOff,
+  MessageSquareWarning
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -19,6 +20,7 @@ interface NavbarProps {
   setTtsEnabled: (enabled: boolean) => void;
   onOpenGuide: () => void;
   onOpenNotes: () => void;
+  onOpenFeedback?: () => void;
   roomId: string;
   currentUser?: User | null;
   onLogout?: () => void;
@@ -32,6 +34,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   setTtsEnabled,
   onOpenGuide,
   onOpenNotes,
+  onOpenFeedback,
   roomId,
   currentUser,
   onLogout,
@@ -42,9 +45,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header 
       role="banner"
       aria-label="Classroom navigation and accessibility controls"
-      className="border-b border-slate-800 bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 py-3 sticky top-0 z-40"
+      className="border-b border-slate-800 bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 py-2.5 sm:py-3 sticky top-0 z-40"
     >
-      <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 lg:gap-3">
         {/* Brand & Room Info */}
         <div className="flex items-center justify-between sm:justify-start gap-3">
           <div className="flex items-center gap-2.5">
@@ -71,14 +74,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Mobile-only Controls */}
-          <div className="flex items-center gap-1.5 sm:hidden">
+          <div className="flex items-center gap-1.5 lg:hidden">
             {onToggleMeeting && (
               <button
                 type="button"
                 id="mobile-meet-toggle"
                 aria-label={isMeetingOpen ? 'Exit Meeting Room' : 'Join Live Meeting Room'}
                 onClick={onToggleMeeting}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-colors ${
+                className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border transition-colors ${
                   isMeetingOpen
                     ? 'bg-rose-600 text-white border-rose-500 shadow-md'
                     : 'bg-indigo-600 text-white border-indigo-500 shadow-md'
@@ -88,12 +91,25 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
+            {onOpenFeedback && (
+              <button
+                type="button"
+                id="mobile-feedback-btn"
+                aria-label="Submit complaint or feedback"
+                onClick={onOpenFeedback}
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-rose-950/60 text-rose-400 border border-slate-700 transition-colors"
+                title="Complaint / Feedback"
+              >
+                <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
               id="mobile-tts-toggle"
               aria-label={ttsEnabled ? 'Mute Sign Vocalization' : 'Enable Sign Vocalization'}
               onClick={() => setTtsEnabled(!ttsEnabled)}
-              className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-colors ${
+              className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border transition-colors ${
                 ttsEnabled
                   ? 'bg-emerald-950/60 text-emerald-400 border-emerald-700/50'
                   : 'bg-slate-800 text-slate-400 border-slate-700'
@@ -108,7 +124,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 id="mobile-logout-btn"
                 aria-label="Log out of classroom"
                 onClick={onLogout}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors"
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors"
                 title="Logout"
               >
                 <LogOut className="w-4 h-4" />
@@ -163,7 +179,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Right Tools (Live Meet, ISL Guide, Notes, Desktop TTS, Logout) */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
+        <div className="flex items-center justify-center lg:justify-end gap-2 flex-wrap">
           {/* Live Meeting Room Trigger */}
           {onToggleMeeting && (
             <button
@@ -200,7 +216,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
           >
             <BookOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">ISL Guide</span>
+            <span>ISL Guide</span>
           </button>
 
           {/* AI Notes Trigger */}
@@ -212,8 +228,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-300 text-xs font-semibold border border-indigo-700/50 transition-colors"
           >
             <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">AI Notes</span>
+            <span>AI Notes</span>
           </button>
+
+          {/* Complaint & Feedback Trigger */}
+          {onOpenFeedback && (
+            <button
+              type="button"
+              id="nav-feedback-btn"
+              aria-label="Open Complaint and Feedback Center"
+              onClick={onOpenFeedback}
+              className="hidden lg:flex min-h-[44px] items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-slate-200 hover:text-rose-200 text-xs font-semibold border border-slate-700 hover:border-rose-700/60 transition-colors"
+            >
+              <MessageSquareWarning className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+              <span>Complaint</span>
+            </button>
+          )}
 
           {/* Desktop TTS Toggle */}
           <button
@@ -221,7 +251,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             id="desktop-tts-toggle"
             aria-label={ttsEnabled ? 'Mute Sign Vocalization' : 'Enable Sign Vocalization'}
             onClick={() => setTtsEnabled(!ttsEnabled)}
-            className={`hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
+            className={`hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
               ttsEnabled
                 ? 'bg-emerald-950/60 text-emerald-400 border-emerald-700/50'
                 : 'bg-slate-800 text-slate-400 border-slate-700'
@@ -238,7 +268,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               id="nav-logout-btn"
               aria-label="Log out of classroom"
               onClick={onLogout}
-              className="hidden sm:flex min-h-[44px] items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/60 hover:text-rose-400 text-slate-300 text-xs font-semibold border border-slate-700 hover:border-rose-800/60 transition-colors"
+              className="hidden lg:flex min-h-[44px] items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/60 hover:text-rose-400 text-slate-300 text-xs font-semibold border border-slate-700 hover:border-rose-800/60 transition-colors"
               title="Sign Out of Classroom"
             >
               <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />

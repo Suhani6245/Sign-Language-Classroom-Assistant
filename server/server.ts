@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { UserOrmModel } from './orm/userOrmModel.js';
+import { FeedbackOrmModel } from './orm/feedbackOrmModel.js';
 
 dotenv.config();
 
@@ -37,6 +38,7 @@ interface MeetingParticipant {
   joinedAt: number;
 }
 const meetingParticipants = new Map<string, Map<string, MeetingParticipant>>();
+const meetingParticipantSockets = new Map<string, Map<string, WebSocket>>();
 
 wss.on('connection', (ws: WebSocket, req) => {
   const url = req.url || '';
@@ -60,6 +62,9 @@ wss.on('connection', (ws: WebSocket, req) => {
   }
   if (!meetingParticipants.has(roomId)) {
     meetingParticipants.set(roomId, new Map());
+  }
+  if (!meetingParticipantSockets.has(roomId)) {
+    meetingParticipantSockets.set(roomId, new Map());
   }
 
   const roomClients = rooms.get(roomId)!;
@@ -106,7 +111,9 @@ wss.on('connection', (ws: WebSocket, req) => {
         captionsList.length = 0;
       } else if (message.type === 'JOIN_MEETING' && message.participant) {
         const roomMap = meetingParticipants.get(roomId)!;
+        const socketMap = meetingParticipantSockets.get(roomId)!;
         roomMap.set(message.participant.id, message.participant);
+        socketMap.set(message.participant.id, ws);
         participantId = message.participant.id;
         ws.send(JSON.stringify({
           type: 'MEETING_PARTICIPANTS',
@@ -116,24 +123,36 @@ wss.on('connection', (ws: WebSocket, req) => {
         }));
       } else if (message.type === 'PARTICIPANT_UPDATE' && message.id) {
         const participant = meetingParticipants.get(roomId)?.get(message.id);
-        if (participant) {
-          participant.name = message.name;
-          participant.role = message.role;
-          participant.hasMic = message.isMicOn;
-          participant.hasCamera = message.isCamOn;
+        if (!participant) {
+          return;
         }
+        participant.name = message.name;
+        participant.role = message.role;
+        participant.hasMic = message.isMicOn;
+        participant.hasCamera = message.isCamOn;
       } else if (message.type === 'LEAVE_MEETING' && message.participantId) {
         const roomMap = meetingParticipants.get(roomId);
-        if (roomMap) {
-          roomMap.delete(message.participantId);
+        const socketMap = meetingParticipantSockets.get(roomId);
+        const ownerSocket = socketMap?.get(message.participantId);
+        if (ownerSocket && ownerSocket !== ws) {
+          return;
         }
+        roomMap?.delete(message.participantId);
+        socketMap?.delete(message.participantId);
         if (participantId === message.participantId) participantId = null;
+      } else if (message.type === 'WEBRTC_SIGNAL' && message.targetId) {
+        const targetSocket = meetingParticipantSockets.get(roomId)?.get(message.targetId);
+        if (targetSocket && targetSocket !== ws && targetSocket.readyState === WebSocket.OPEN) {
+          targetSocket.send(JSON.stringify(message));
+          return;
+        }
       }
 
       // Broadcast to all other clients in the same room
+      const serialized = JSON.stringify(message);
       for (const client of roomClients) {
         if (client !== ws && client.readyState === WebSocket.OPEN) {
-          client.send(JSON.stringify(message));
+          client.send(serialized);
         }
       }
     } catch (err) {
@@ -144,16 +163,22 @@ wss.on('connection', (ws: WebSocket, req) => {
   ws.on('close', () => {
     roomClients.delete(ws);
     if (participantId) {
-      meetingParticipants.get(roomId)?.delete(participantId);
-      const leaveMessage = JSON.stringify({ type: 'LEAVE_MEETING', participantId });
-      for (const client of roomClients) {
-        if (client.readyState === WebSocket.OPEN) client.send(leaveMessage);
+      const socketMap = meetingParticipantSockets.get(roomId);
+      const ownerSocket = socketMap?.get(participantId);
+      if (!ownerSocket || ownerSocket === ws) {
+        meetingParticipants.get(roomId)?.delete(participantId);
+        socketMap?.delete(participantId);
+        const leaveMessage = JSON.stringify({ type: 'LEAVE_MEETING', participantId });
+        for (const client of roomClients) {
+          if (client.readyState === WebSocket.OPEN) client.send(leaveMessage);
+        }
       }
     }
     console.log(`[WS] Client left room: ${roomId}. Remaining: ${roomClients.size}`);
     if (roomClients.size === 0) {
       rooms.delete(roomId);
       meetingParticipants.delete(roomId);
+      meetingParticipantSockets.delete(roomId);
     }
   });
 });
@@ -311,6 +336,96 @@ app.get('/api/captions/:roomId', (req: Request, res: Response) => {
   const { roomId } = req.params;
   const list = roomCaptions.get(roomId as string) || [];
   res.json({ roomId, captions: list });
+});
+
+// ==========================================
+// FEEDBACK & COMPLAINT API ROUTES (ORM PERSISTENCE)
+// ==========================================
+
+app.post('/api/feedback', (req: Request, res: Response) => {
+  try {
+    const {
+      userId,
+      userName,
+      userEmail,
+      userRole,
+      roomId,
+      type,
+      category,
+      severity,
+      subject,
+      description,
+    } = req.body;
+
+    if (!userName || typeof userName !== 'string' || !userName.trim()) {
+      return res.status(400).json({ error: 'User name is required' });
+    }
+    if (userRole !== 'teacher' && userRole !== 'student') {
+      return res.status(400).json({ error: 'Valid user role is required' });
+    }
+    if (type !== 'complaint' && type !== 'feedback') {
+      return res.status(400).json({ error: 'Type must be "complaint" or "feedback"' });
+    }
+    if (!category || typeof category !== 'string' || !category.trim()) {
+      return res.status(400).json({ error: 'Category is required' });
+    }
+    if (!subject || typeof subject !== 'string' || subject.trim().length < 3) {
+      return res.status(400).json({ error: 'Subject must be at least 3 characters long' });
+    }
+    if (!description || typeof description !== 'string' || description.trim().length < 10) {
+      return res.status(400).json({ error: 'Description must be at least 10 characters long' });
+    }
+    const validSeverity = severity === 'low' || severity === 'medium' || severity === 'high' ? severity : 'medium';
+
+    const record = FeedbackOrmModel.create({
+      userId: typeof userId === 'string' ? userId : undefined,
+      userName,
+      userEmail: typeof userEmail === 'string' ? userEmail : undefined,
+      userRole,
+      roomId: typeof roomId === 'string' ? roomId : 'class-101',
+      type,
+      category,
+      severity: validSeverity,
+      subject,
+      description,
+    });
+
+    console.log(`[ORM] New ${record.type} submitted (${record.id}) by ${record.userName} [${record.category}]`);
+    return res.status(201).json({ success: true, item: record });
+  } catch (err: any) {
+    console.error('[FEEDBACK CREATE ERROR]', err);
+    return res.status(500).json({ error: 'Could not save feedback/complaint' });
+  }
+});
+
+app.get('/api/feedback', (req: Request, res: Response) => {
+  try {
+    const roomId = typeof req.query.roomId === 'string' ? req.query.roomId : undefined;
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const items = FeedbackOrmModel.list({ roomId, userId });
+    return res.json({ items });
+  } catch (err) {
+    console.error('[FEEDBACK LIST ERROR]', err);
+    return res.status(500).json({ error: 'Could not load feedback/complaints' });
+  }
+});
+
+app.patch('/api/feedback/:id/status', (req: Request, res: Response) => {
+  try {
+    const id = req.params.id as string;
+    const { status } = req.body;
+    if (status !== 'open' && status !== 'in_review' && status !== 'resolved') {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    const updated = FeedbackOrmModel.updateStatus(id, status);
+    if (!updated) {
+      return res.status(404).json({ error: 'Complaint/feedback record not found' });
+    }
+    return res.json({ success: true, item: updated });
+  } catch (err) {
+    console.error('[FEEDBACK STATUS ERROR]', err);
+    return res.status(500).json({ error: 'Could not update status' });
+  }
 });
 
 // Heuristic Transcript Extraction Algorithm (Used if Gemini API key not present or offline)

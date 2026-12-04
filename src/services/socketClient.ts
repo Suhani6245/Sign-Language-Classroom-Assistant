@@ -96,16 +96,28 @@ export class ClassroomSocketClient {
   }
 
   public send(msg: SocketMessage): void {
-    this.channel?.postMessage(msg);
+    const isWsOpen = Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
 
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (isWsOpen && this.ws) {
       try {
         this.ws.send(JSON.stringify(msg));
+        return;
       } catch {
         if (msg.type !== 'WEBRTC_SIGNAL') this.pendingMessages.push(msg);
       }
-    } else {
-      if (msg.type !== 'WEBRTC_SIGNAL') this.pendingMessages.push(msg);
+    } else if (msg.type !== 'WEBRTC_SIGNAL') {
+      this.pendingMessages.push(msg);
+    }
+
+    // Only use BroadcastChannel as an offline fallback when WebSocket is unavailable
+    // so WebRTC signals and meeting presence are never delivered twice.
+    if (
+      msg.type !== 'WEBRTC_SIGNAL' &&
+      msg.type !== 'JOIN_MEETING' &&
+      msg.type !== 'LEAVE_MEETING' &&
+      msg.type !== 'PARTICIPANT_UPDATE'
+    ) {
+      this.channel?.postMessage(msg);
     }
   }
 

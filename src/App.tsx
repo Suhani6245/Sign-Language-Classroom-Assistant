@@ -7,6 +7,7 @@ import { ISLGuideModal } from './components/ISLGuideModal';
 import { LectureNotes } from './components/LectureNotes';
 import { LoginScreen } from './components/LoginScreen';
 import { MeetingRoom } from './components/MeetingRoom';
+import { FeedbackModal } from './components/FeedbackModal';
 import { speechService } from './services/speechRecognition';
 import { socketClient } from './services/socketClient';
 import { cleanStaleIndexedDBCaches } from './services/cacheCleaner';
@@ -50,6 +51,7 @@ export const App: React.FC = () => {
   const [interimCaption, setInterimCaption] = useState<CaptionEntry | null>(null);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isNotesOpen, setIsNotesOpen] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
 
   // Clean stale IndexedDB and cache on mount to optimize loading performance
   useEffect(() => {
@@ -204,6 +206,7 @@ export const App: React.FC = () => {
         setTtsEnabled={setTtsEnabled}
         onOpenGuide={() => setIsGuideOpen(true)}
         onOpenNotes={() => setIsNotesOpen(true)}
+        onOpenFeedback={() => setIsFeedbackOpen(true)}
         roomId={roomId}
         currentUser={currentUser}
         onLogout={handleLogout}
@@ -221,6 +224,7 @@ export const App: React.FC = () => {
           onNewCaption={handleNewCaption}
           onClearCaptions={handleClearCaptions}
           onOpenNotes={() => setIsNotesOpen(true)}
+          onOpenFeedback={() => setIsFeedbackOpen(true)}
           onLeaveMeeting={() => setIsMeetingOpen(false)}
           ttsEnabled={ttsEnabled}
           setTtsEnabled={setTtsEnabled}
@@ -410,6 +414,13 @@ export const App: React.FC = () => {
         isOpen={isNotesOpen}
         onClose={() => setIsNotesOpen(false)}
         captions={captions}
+      />
+
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        onClose={() => setIsFeedbackOpen(false)}
+        currentUser={currentUser}
+        roomId={roomId}
       />
     </div>
   );

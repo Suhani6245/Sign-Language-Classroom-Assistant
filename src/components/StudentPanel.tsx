@@ -86,7 +86,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         role="region"
         aria-live="polite"
         aria-atomic="false"
-        className="flex-1 p-3 sm:p-4 overflow-y-auto space-y-3.5 max-h-[620px] scroll-smooth"
+        className="flex-1 p-3 sm:p-4 overflow-y-auto space-y-3.5 max-h-[55vh] sm:max-h-[620px] scroll-smooth"
       >
         {/* Interim live preview banner at the very top if speaking */}
         {interimCaption && (

@@ -60,10 +60,30 @@ export class SignVaniDatabase {
       );
     `);
 
+    // 3. Feedback & Complaints Table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS feedback_complaints (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        user_name TEXT NOT NULL,
+        user_email TEXT,
+        user_role TEXT NOT NULL CHECK(user_role IN ('teacher', 'student')),
+        room_id TEXT NOT NULL DEFAULT 'class-101',
+        type TEXT NOT NULL CHECK(type IN ('complaint', 'feedback')),
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'medium' CHECK(severity IN ('low', 'medium', 'high')),
+        subject TEXT NOT NULL,
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'in_review', 'resolved')),
+        created_at INTEGER NOT NULL
+      );
+    `);
+
     // Index for high-performance lookup
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
       CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
+      CREATE INDEX IF NOT EXISTS idx_feedback_room ON feedback_complaints(room_id, created_at DESC);
     `);
   }
 }
